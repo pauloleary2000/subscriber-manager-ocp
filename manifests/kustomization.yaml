@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: subscriber-manager
+resources:
+  - namespace.yaml
+  - buildconfig.yaml
+  - mariadb.yaml
+  - app.yaml

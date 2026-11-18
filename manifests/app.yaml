@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tg-session-data
+  namespace: subscriber-manager
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: subscriber-manager
+  namespace: subscriber-manager
+  labels:
+    app: subscriber-manager
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: subscriber-manager
+  template:
+    metadata:
+      labels:
+        app: subscriber-manager
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: image-registry.openshift-image-registry.svc:5000/subscriber-manager/subscriber-manager:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 5000
+              name: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - secretRef:
+                name: subscriber-manager-secrets
+          volumeMounts:
+            - name: tg-session
+              mountPath: /app/tg_session
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: tg-session
+          persistentVolumeClaim:
+            claimName: tg-session-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: subscriber-manager
+  namespace: subscriber-manager
+spec:
+  selector:
+    app: subscriber-manager
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 5000
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: subscriber-manager
+  namespace: subscriber-manager
+spec:
+  to:
+    kind: Service
+    name: subscriber-manager
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

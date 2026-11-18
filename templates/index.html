@@ -1,0 +1,2496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Service Subscribers</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans">
+
+<div class="max-w-7xl mx-auto p-6">
+    <!-- Header & Search -->
+    <div class="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-900">Subscriber Manager</h1>
+            <p class="text-sm text-slate-500">Showing {{ subscribers|length }} record(s)</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full md:w-auto md:mx-auto">
+            <!-- Row 1: XUI & Allocation Tools -->
+            <button type="button" id="xuiSyncBtn" onclick="openXuiModal()"
+                    class="{{ 'bg-emerald-700 hover:bg-emerald-800' if xui_enabled and xui_phpsessid else 'bg-slate-600 hover:bg-slate-700' }} text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center justify-center gap-2 text-sm shadow-sm whitespace-nowrap">
+                <span>XUI Sync: {{ 'ON' if xui_enabled and xui_phpsessid else 'OFF' }}</span>
+                {% if xui_enabled and xui_phpsessid %}
+                <span id="xuiBtnCreditsBadge"
+                      class="px-1.5 py-0.5 text-xs font-semibold rounded bg-emerald-900/60 text-emerald-100 border border-emerald-500/40">
+                    {{ (xui_credits ~ ' cr') if xui_credits != '' else '...' }}
+                </span>
+                {% endif %}
+            </button>
+            <button type="button" onclick="openXuiExpiringModal()"
+                    class="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center justify-center gap-1.5 text-sm shadow-sm whitespace-nowrap">
+                <span>XUI Expiring (7d)</span>
+            </button>
+            <button type="button" onclick="openUseridRefModal()"
+                    class="bg-slate-700 hover:bg-slate-800 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center justify-center gap-1.5 text-sm shadow-sm whitespace-nowrap">
+                <span>UserID Map</span>
+            </button>
+
+            <!-- Row 2: Subscriber Batch & Email Actions -->
+            <button type="button" onclick="openBulkExtendModal()"
+                    class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center justify-center gap-2 text-sm shadow-sm whitespace-nowrap">
+                <span>Bulk Extend ({{ bulk_extend_candidates|length }})</span>
+            </button>
+            <button type="button" onclick="openNotifyModal()"
+                    class="bg-amber-600 hover:bg-amber-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center justify-center gap-2 text-sm shadow-sm whitespace-nowrap">
+                <span>Notify Expiring This Month</span>
+                <span class="px-2 py-0.5 text-xs bg-amber-800 rounded-full">{{ counts.expiring_month }}</span>
+            </button>
+            <button type="button" onclick="openAnnouncementModal()"
+                    class="bg-sky-600 hover:bg-sky-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center justify-center gap-1.5 text-sm shadow-sm whitespace-nowrap">
+                <span>Announcement Email</span>
+            </button>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 self-start md:self-center">
+            <button type="button" onclick="openActivityLogModal()"
+                    title="View recent dashboard activity and audit log"
+                    class="bg-slate-700 hover:bg-slate-800 text-white font-medium px-3.5 py-2 rounded-lg transition text-sm inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer">
+                <span>Activity Log</span>
+            </button>
+            <button type="button" onclick="downloadDbBackup()"
+                    title="Download a .sql backup of your subscribers database"
+                    class="bg-slate-800 hover:bg-slate-900 text-white font-medium px-3.5 py-2 rounded-lg transition text-sm inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer">
+                <span>Backup DB</span>
+            </button>
+            <a href="/logout" class="bg-slate-200 hover:bg-slate-300 text-slate-800 font-medium px-3.5 py-2 rounded-lg transition text-sm inline-flex items-center whitespace-nowrap">Logout</a>
+        </div>
+    
+
+    
+    </div>
+
+    <!-- Live Service Status Strip (XUI Panel & Webplayer) -->
+    <div class="mb-4 bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="flex flex-wrap items-center gap-4">
+            <div class="inline-flex items-center gap-2" id="xuiStatusBox" title="Checking XUI Admin Panel...">
+                <span id="xuiStatusDot" class="w-2.5 h-2.5 rounded-full bg-slate-300 animate-pulse"></span>
+                <span class="font-semibold text-slate-700">XUI Panel:</span>
+                <span id="xuiStatusText" class="text-slate-500">Checking...</span>
+            </div>
+            <span class="text-slate-300 hidden sm:inline">|</span>
+            <div class="inline-flex items-center gap-2" id="webplayerStatusBox" title="Checking iptvottawa.ca/webplayer...">
+                <span id="webplayerStatusDot" class="w-2.5 h-2.5 rounded-full bg-slate-300 animate-pulse"></span>
+                <a href="https://iptvottawa.ca/webplayer" target="_blank" rel="noopener noreferrer"
+                   class="font-semibold text-slate-700 hover:text-sky-600 underline decoration-slate-300">Webplayer:</a>
+                <span id="webplayerStatusText" class="text-slate-500">Checking...</span>
+            </div>
+        </div>
+        <div class="flex items-center gap-2.5 text-slate-400">
+            <span id="statusCheckedAt"></span>
+            <button type="button" onclick="refreshSystemStatus()"
+                    class="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition cursor-pointer">
+                Check Now
+            </button>
+        </div>
+    </div>
+
+    <!-- Flash Messages -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="mb-4 p-4 rounded-lg text-white {{ 'bg-emerald-600' if category == 'success' else 'bg-amber-600' }}">
+            {{ message }}
+          </div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <!-- Full-Width Search Bar Row -->
+    <div class="w-full mb-6">
+        <form method="GET" action="/" class="w-full flex items-center gap-2" autocomplete="off">
+            {% if current_filter and current_filter != 'all' %}
+            <input type="hidden" name="filter" value="{{ current_filter }}">
+            {% endif %}
+            <input type="text" name="search" value="{{ search or '' }}"
+                   placeholder="Search name, email, userid, notes..."
+                   class="flex-1 bg-white border border-slate-300 rounded-lg px-4 py-2.5 text-sm text-slate-800 placeholder-slate-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            <button type="submit"
+                    class="bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium px-5 py-2.5 rounded-lg shadow-sm transition cursor-pointer">
+                Search
+            </button>
+            {% if search %}
+            <a href="/{% if current_filter and current_filter != 'all' %}?filter={{ current_filter }}{% endif %}"
+               class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-sm font-medium px-4 py-2.5 rounded-lg transition">
+                Clear
+            </a>
+            {% endif %}
+        </form>
+    </div>
+
+    <!-- Add New Subscriber Card -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-6">
+        <h2 class="text-base font-semibold text-slate-900 mb-4">Add New Subscriber</h2>
+        <form method="POST" action="/add" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" autocomplete="off">
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">First Name *</label>
+                <input type="text" name="first_name" required placeholder="Jane"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Last Name *</label>
+                <input type="text" name="last_name" required placeholder="Doe"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Email / Contact</label>
+                <input type="text" name="email" placeholder="jane@example.com"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider">User ID</label>
+                    <button type="button" onclick="findNextAvailableSlot('add')"
+                            title="Find next non-trial XUI account with <3 users and room for requested connections"
+                            class="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded transition cursor-pointer">
+                        Find Next Slot
+                    </button>
+                </div>
+                <input type="text" id="addUseridInput" name="user_id" placeholder="ottiptv_126"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                <p id="addSlotHint" class="text-[11px] text-slate-500 mt-1 hidden"></p>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Expiry Date</label>
+                <input type="text" name="expiry_date" placeholder="e.g. nov 1 2026 or na"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Connections</label>
+                <input type="number" id="addConnectionsInput" name="connections" value="1" min="1" max="5"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div class="sm:col-span-2 flex items-end gap-3">
+                <div class="flex-1">
+                    <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Notes</label>
+                    <input type="text" name="notes" placeholder="Optional notes..."
+                           class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+                <button type="submit"
+                        class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-5 py-2 rounded-lg shadow-sm transition cursor-pointer whitespace-nowrap">
+                    + Add
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div class="flex flex-wrap gap-2 mb-4">
+        <a href="/?filter=all{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-slate-900 text-white shadow-sm' if active_filter == 'all' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            All <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-slate-700 text-white' if active_filter == 'all' else 'bg-slate-100 text-slate-600' }}">{{ counts.all }}</span>
+        </a>
+        <a href="/?filter=active{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-emerald-600 text-white shadow-sm' if active_filter == 'active' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            Active <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-emerald-700 text-white' if active_filter == 'active' else 'bg-emerald-100 text-emerald-800' }}">{{ counts.active }}</span>
+        </a>
+        <a href="/?filter=expiring_month{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-amber-600 text-white shadow-sm' if active_filter == 'expiring_month' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            Expiring This Month <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-amber-700 text-white' if active_filter == 'expiring_month' else 'bg-amber-100 text-amber-800' }}">{{ counts.expiring_month }}</span>
+        </a>
+        <a href="/?filter=expired{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-rose-600 text-white shadow-sm' if active_filter == 'expired' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            Expired <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-rose-700 text-white' if active_filter == 'expired' else 'bg-rose-100 text-rose-800' }}">{{ counts.expired }}</span>
+        </a>
+        <a href="/?filter=other{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-slate-700 text-white shadow-sm' if active_filter == 'other' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            No Date / Other <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-slate-600 text-white' if active_filter == 'other' else 'bg-slate-100 text-slate-600' }}">{{ counts.other }}</span>
+        </a>
+    </div>
+
+    <!-- Subscribers Table -->
+    <div class="bg-white rounded-xl shadow-sm overflow-x-auto border border-slate-200">
+        <table id="subscribersTable" class="w-full text-left border-collapse">
+            <thead>
+                <tr class="bg-slate-50 border-b border-slate-200 text-xs text-slate-600 uppercase select-none">
+                    <th onclick="sortTable(1, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">First Name <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(2, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">Last Name <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(3, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">User ID <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(4, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">Email <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(5, 'number')" class="p-4 text-center cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center justify-center gap-1">Conn <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(6, 'date')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">Expiry Date <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th class="p-4">Quick Extend</th>
+                    <th onclick="sortTable(8, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">Notes <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th class="p-4 text-right" style=\"position:sticky;right:0;z-index:10;background:#f8fafc;box-shadow:-4px 0 6px -2px rgba(0,0,0,0.06);\">Actions</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200 text-sm">
+                {% for sub in subscribers %}
+                <tr class="hover:bg-slate-50">
+                    <td data-sort="{{ sub.firstname | lower }}" class="p-4 font-medium text-slate-900">{{ sub.firstname }}</td>
+                    <td data-sort="{{ sub.lastname | lower }}" class="p-4 font-medium text-slate-900">{{ sub.lastname }}</td>
+                    <td data-sort="{{ (sub.userid or '') | lower }}" class="p-4 font-mono text-xs text-slate-700">{{ sub.userid or '—' }}</td>
+                    <td data-sort="{{ (sub.email or '') | lower }}" class="p-4 text-slate-600">{{ sub.email or '—' }}</td>
+                    <td data-sort="{{ sub.connections }}" class="p-4 text-center">
+                        <span class="px-2.5 py-0.5 bg-blue-100 text-blue-800 rounded-full text-xs font-semibold">
+                            {{ sub.connections }}
+                        </span>
+                    </td>
+                    <td data-sort="{{ sub.parsed_date.isoformat() if sub.parsed_date else '' }}" class="p-4 whitespace-nowrap">
+                        {% if sub.expiry_status == 'expired' %}
+                            <span class="px-2 py-1 rounded text-xs font-semibold bg-rose-100 text-rose-800">
+                                {{ sub.expirydate }}
+                            </span>
+                        {% elif sub.expiry_status == 'expiring_month' %}
+                            <span class="px-2 py-1 rounded text-xs font-semibold bg-amber-100 text-amber-800">
+                                {{ sub.expirydate }}
+                            </span>
+                        {% elif sub.expiry_status == 'active' %}
+                            <span class="px-2 py-1 rounded text-xs font-semibold bg-emerald-100 text-emerald-800">
+                                {{ sub.expirydate }}
+                            </span>
+                        {% else %}
+                            <span class="px-2 py-1 rounded text-xs font-medium bg-slate-100 text-slate-600">
+                                {{ sub.expirydate or '—' }}
+                            </span>
+                        {% endif %}
+                    </td>
+                    <td class="p-4 whitespace-nowrap">
+                        <div class="inline-flex rounded-md shadow-xs" role="group">
+                            {% for m, label in [(1, '+1M'), (3, '+3M'), (12, '+1Y')] %}
+                            <form method="POST" action="/extend/{{ sub.id }}" class="inline" autocomplete="off">
+                                <input type="hidden" name="months" value="{{ m }}">
+                                <input type="hidden" name="filter" value="{{ active_filter }}">
+                                <input type="hidden" name="search" value="{{ search }}">
+                                <button type="submit"
+                                        title="Extend {{ sub.firstname }} {{ sub.lastname }} by {{ label }}"
+                                        class="px-2 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white transition {{ 'rounded-l-md' if loop.first else '' }} {{ 'rounded-r-md' if loop.last else '-ml-px' }}">
+                                    {{ label }}
+                                </button>
+                            </form>
+                            {% endfor %}
+                        </div>
+                    </td>
+                    <td data-sort="{{ (sub.notes or '') | lower }}" class="p-4 text-slate-600 max-w-xs truncate" title="{{ sub.notes or '' }}">
+                        {{ sub.notes or '—' }}
+                    </td>
+                    <td class="px-2.5 py-2 text-right whitespace-nowrap" style="position:sticky;right:0;z-index:5;background:#ffffff;box-shadow:-4px 0 6px -2px rgba(0,0,0,0.06);">
+                        <div class="inline-grid grid-cols-2 gap-1 w-[7.5rem]">
+                            {% if sub.has_valid_email %}
+                            <button type="button"
+                                    onclick="openWelcomeModal(this)"
+                                    data-firstname="{{ sub.firstname or '' }}"
+                                    data-lastname="{{ sub.lastname or '' }}"
+                                    data-email="{{ sub.email or '' }}"
+                                    data-userid="{{ sub.userid or '' }}"
+                                    data-expirydate="{{ sub.expirydate or '' }}"
+                                    data-connections="{{ sub.connections or 1 }}"
+                                    title="Send welcome & setup email to {{ sub.email }}"
+                                    class="w-full px-1.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold rounded text-center transition cursor-pointer">
+                                Welcome
+                            </button>
+                            <button type="button"
+                                    onclick="openSingleEmailModal(this)"
+                                    data-firstname="{{ sub.firstname or '' }}"
+                                    data-lastname="{{ sub.lastname or '' }}"
+                                    data-email="{{ sub.email or '' }}"
+                                    data-userid="{{ sub.userid or '' }}"
+                                    data-expirydate="{{ sub.expirydate or '' }}"
+                                    data-connections="{{ sub.connections or 1 }}"
+                                    title="Send renewal email to {{ sub.email }}"
+                                    class="w-full px-1.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold rounded text-center transition cursor-pointer">
+                                Email
+                            </button>
+                            {% else %}
+                            <span class="px-1.5 py-1 bg-slate-100 text-slate-400 text-[11px] font-medium rounded text-center select-none" title="No valid email">Welcome</span>
+                            <span class="px-1.5 py-1 bg-slate-100 text-slate-400 text-[11px] font-medium rounded text-center select-none" title="No valid email">Email</span>
+                            {% endif %}
+                            <button type="button"
+                                    onclick="openEditModal(this)"
+                                    data-id="{{ sub.id }}"
+                                    data-firstname="{{ sub.firstname or '' }}"
+                                    data-lastname="{{ sub.lastname or '' }}"
+                                    data-email="{{ sub.email or '' }}"
+                                    data-userid="{{ sub.userid or '' }}"
+                                    data-expirydate="{{ sub.expirydate or '' }}"
+                                    data-connections="{{ sub.connections or 1 }}"
+                                    data-notes="{{ sub.notes or '' }}"
+                                    class="w-full px-1.5 py-1 bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold rounded text-center transition cursor-pointer">
+                                Edit
+                            </button>
+                            <form method="POST" action="/delete/{{ sub.id }}" class="w-full m-0"
+                                  onsubmit="return confirm('Delete subscriber {{ sub.firstname }} {{ sub.lastname }}?');" autocomplete="off">
+                                <button type="submit"
+                                        class="w-full px-1.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold rounded text-center transition cursor-pointer">
+                                    Delete
+                                </button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="10" class="p-8 text-center text-slate-500">No subscribers match the selected filter.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Notify Expiring This Month Modal -->
+<div id="notifyModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-3xl w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+        <div class="flex justify-between items-center mb-4">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Renewal Reminders — Expiring by End of {{ current_month_label }}</h3>
+                <p class="text-sm text-slate-500">{{ expiring_month_list|length }} account(s) expiring before the end of this month</p>
+            </div>
+            <button type="button" onclick="closeNotifyModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+        </div>
+
+        {% if expiring_month_list %}
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div class="text-sm text-slate-700">
+                    <span class="font-semibold">Quick Actions:</span> Open your Mail app or copy recipients/template
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    {% if valid_bcc_emails %}
+                    <button type="button" onclick="openBulkExpiringEmail(event)" class="bg-amber-600 hover:bg-amber-700 text-white font-medium px-3 py-2 rounded-lg transition text-sm inline-flex items-center gap-1.5 cursor-pointer">Open All in Mail (BCC)</button>
+                    <button type="button" onclick="copyText('bccEmailsInput', this)"
+                            class="bg-slate-800 text-white text-xs font-semibold px-3 py-2 rounded-lg hover:bg-slate-700">
+                        Copy All Emails
+                    </button>
+                    {% endif %}
+                    <button type="button" onclick="copyText('reminderBodyInput', this)"
+                            class="bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-lg hover:bg-emerald-700">
+                        Copy Message Template
+                    </button>
+                </div>
+                <input type="hidden" id="bccEmailsInput" value="{{ valid_bcc_emails }}">
+            </div>
+
+            <div class="border border-slate-200 rounded-lg overflow-hidden mb-4">
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+                        <tr>
+                            <th class="p-3">Subscriber</th>
+                            <th class="p-3">User ID</th>
+                            <th class="p-3">Expiry</th>
+                            <th class="p-3">Contact</th>
+                            <th class="p-3 text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200">
+                        {% for sub in expiring_month_list %}
+                        <tr>
+                            <td class="p-3 font-medium">{{ sub.firstname }} {{ sub.lastname }}</td>
+                            <td class="p-3 font-mono text-xs text-slate-600">{{ sub.userid or '—' }}</td>
+                            <td class="p-3"><span class="px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-xs font-semibold">{{ sub.expirydate }}</span></td>
+                            <td class="p-3 text-slate-600">{{ sub.email or 'No email' }}</td>
+                            <td class="p-3 text-right">
+                                {% if sub.has_valid_email %}
+                                    <button type="button"
+                                            data-firstname="{{ sub.firstname or '' }}"
+                                            data-email="{{ sub.email or '' }}"
+                                            data-userid="{{ sub.userid or 'N/A' }}"
+                                            data-expirydate="{{ sub.expirydate or 'upcoming' }}"
+                                            data-connections="{{ sub.connections or 1 }}"
+                                            onclick="openSingleExpiringEmail(this)"
+                                            class="bg-amber-600 hover:bg-amber-700 text-white font-medium px-3 py-1.5 rounded-lg transition text-xs inline-flex items-center gap-1 cursor-pointer">Send Email &rarr;</button>
+                                {% else %}
+                                    <span class="text-xs text-slate-400 italic">No valid email</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-6 text-center bg-slate-50 rounded-lg border border-slate-200 mb-4 text-slate-500">
+                No accounts are expiring between today and the end of {{ current_month_label }}.
+            </div>
+        {% endif %}
+
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Renewal Message Template</label>
+            <textarea id="reminderBodyInput" rows="11" class="w-full border border-slate-300 rounded-lg p-3 text-sm font-sans text-slate-700 bg-slate-50" autocomplete="off" data-lpignore="true" data-1p-ignore>{{ reminder_body }}</textarea>
+        </div>
+
+        <div class="flex justify-end pt-4">
+            <button type="button" onclick="closeNotifyModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm font-medium">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Modal -->
+<div id="editModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl">
+        <h3 class="text-lg font-bold mb-4">Edit Subscriber <span id="editIdBadge" class="text-slate-400 font-mono text-sm"></span></h3>
+        <form id="editForm" method="POST" class="space-y-4" autocomplete="off">
+            <div class="grid grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium mb-1">First Name</label>
+                    <input type="text" id="editFirstname" name="firstname" maxlength="30" required class="w-full border p-2 rounded-lg" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">Last Name</label>
+                    <input type="text" id="editLastname" name="lastname" maxlength="30" required class="w-full border p-2 rounded-lg" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium mb-1">User ID</label>
+                    <div class="flex gap-1.5">
+                        <input type="text" id="editUserid" name="userid" maxlength="30" class="w-full border p-2 rounded-lg" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                        <button type="button" onclick="findNextAvailableSlot('edit')"
+                                title="Find next non-trial XUI account with <3 users and room for requested connections"
+                                class="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap transition cursor-pointer">
+                            Next Slot
+                        </button>
+                    </div>
+                    <p id="editSlotHint" class="text-[11px] text-slate-500 mt-1 hidden"></p>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">Email / Contact</label>
+                    <input type="text" id="editEmail" name="email" maxlength="30" class="w-full border p-2 rounded-lg" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium mb-1">Expiry Date</label>
+                    <input type="text" id="editExpirydate" name="expirydate" maxlength="30" class="w-full border p-2 rounded-lg" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">Connections</label>
+                    <input type="number" id="editConnections" name="connections" min="1" required class="w-full border p-2 rounded-lg" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1">Notes</label>
+                <textarea id="editNotes" name="notes" rows="3" maxlength="100" class="w-full border p-2 rounded-lg" autocomplete="off" data-lpignore="true" data-1p-ignore></textarea>
+            </div>
+            <div class="flex justify-end gap-2 pt-4">
+                <button type="button" onclick="closeEditModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300">Cancel</button>
+                <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    let currentSortCol = -1;
+    let currentSortAsc = true;
+
+    function sortTable(colIndex, type) {
+        const table = document.getElementById('subscribersTable');
+        const tbody = table.querySelector('tbody');
+        const rows = Array.from(tbody.querySelectorAll('tr')).filter(r => r.cells.length > 1);
+        if (rows.length === 0) return;
+
+        if (currentSortCol === colIndex) {
+            currentSortAsc = !currentSortAsc;
+        } else {
+            currentSortCol = colIndex;
+            currentSortAsc = true;
+        }
+
+        // Update header sort indicators
+        table.querySelectorAll('th').forEach((th, idx) => {
+            const icon = th.querySelector('.sort-icon');
+            if (!icon) return;
+            if (idx === colIndex) {
+                icon.textContent = currentSortAsc ? '▲' : '▼';
+                icon.classList.remove('text-slate-400');
+                icon.classList.add('text-blue-600');
+            } else {
+                icon.textContent = '↕';
+                icon.classList.remove('text-blue-600');
+                icon.classList.add('text-slate-400');
+            }
+        });
+
+        rows.sort((a, b) => {
+            const valA = a.cells[colIndex].dataset.sort ?? '';
+            const valB = b.cells[colIndex].dataset.sort ?? '';
+
+            if (type === 'number') {
+                const numA = parseFloat(valA) || 0;
+                const numB = parseFloat(valB) || 0;
+                return currentSortAsc ? numA - numB : numB - numA;
+            }
+
+            if (type === 'date') {
+                // Keep empty/invalid dates ('na', '-----') at the bottom regardless of sort direction
+                if (!valA && !valB) return 0;
+                if (!valA) return 1;
+                if (!valB) return -1;
+                return currentSortAsc ? valA.localeCompare(valB) : valB.localeCompare(valA);
+            }
+
+            // Default string sort (push empty values to bottom on ascending)
+            if (!valA && !valB) return 0;
+            if (!valA) return 1;
+            if (!valB) return -1;
+            return currentSortAsc ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        });
+
+        rows.forEach(row => tbody.appendChild(row));
+    }
+
+    function openNotifyModal() {
+        document.getElementById('notifyModal').classList.remove('hidden');
+    }
+    function closeNotifyModal() {
+        document.getElementById('notifyModal').classList.add('hidden');
+    }
+    function copyText(elementId, btn) {
+        const el = document.getElementById(elementId);
+        navigator.clipboard.writeText(el.value).then(() => {
+            const original = btn.textContent;
+            btn.textContent = 'Copied!';
+            setTimeout(() => btn.textContent = original, 1500);
+        });
+    }
+    function openEditModal(btn) {
+        const d = btn.dataset;
+        document.getElementById('editForm').action = '/update/' + d.id;
+        document.getElementById('editIdBadge').textContent = '#' + d.id;
+        document.getElementById('editFirstname').value = d.firstname;
+        document.getElementById('editLastname').value = d.lastname;
+        document.getElementById('editUserid').value = d.userid;
+        document.getElementById('editEmail').value = d.email;
+        document.getElementById('editExpirydate').value = d.expirydate;
+        document.getElementById('editConnections').value = d.connections;
+        document.getElementById('editNotes').value = d.notes;
+        document.getElementById('editModal').classList.remove('hidden');
+    }
+    function closeEditModal() {
+        document.getElementById('editModal').classList.add('hidden');
+    }
+</script>
+
+
+<!-- XUI Session Modal -->
+<div id="xuiModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl">
+        <div class="flex justify-between items-center mb-4">
+            <h3 class="text-lg font-bold text-slate-900">XUI Panel Session Sync</h3>
+            <button type="button" onclick="closeXuiModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+        </div>
+        <p class="text-sm text-slate-600 mb-4">
+            Log into <a href="https://iptvottawa.ca/SCHSEGZi/login" target="_blank" class="text-blue-600 underline">iptvottawa.ca/SCHSEGZi</a> in Chrome, open DevTools (<code>Cmd+Option+I</code>) &rarr; <strong>Application &rarr; Cookies</strong>, and paste your <code>PHPSESSID</code> value below.
+        </p>
+        <form method="POST" action="/xui-session" class="space-y-4" autocomplete="off">
+            <div class="flex items-center gap-2">
+                <input type="checkbox" id="xuiEnabledCheck" name="xui_enabled" {{ 'checked' if xui_enabled else '' }} class="w-4 h-4 rounded">
+                <label for="xuiEnabledCheck" class="text-sm font-medium text-slate-800">Automatically extend line in XUI when clicking +1M / +3M / +1Y</label>
+            </div>
+            <div class="flex items-center gap-2">
+                <input type="checkbox" id="xuiRequireExpiredCheck" name="xui_require_expired" {{ 'checked' if xui_require_expired else '' }} class="w-4 h-4 rounded">
+                <label for="xuiRequireExpiredCheck" class="text-sm font-medium text-slate-800">Strict mode: block accounts expiring later this month (only extend if <code>exp_date &lt;= now</code>)</label>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">PHPSESSID Cookie Value</label>
+                <input type="text" name="phpsessid" value="{{ xui_phpsessid }}" placeholder="e.g. nik62so24s1nd1620r194gv5jr" class="w-full border p-2 rounded-lg font-mono text-sm" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div class="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <strong>Package Mapping:</strong> +1M &rarr; Pkg <code>15</code> (1 credit) | +3M &rarr; Pkg <code>21</code> (3 credits) | +1Y &rarr; Pkg <code>19</code> (12 credits)
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeXuiModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm">Cancel</button>
+                <button type="submit" name="action_type" value="test" class="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium">Save &amp; Verify Session</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+    function openXuiModal() { document.getElementById('xuiModal').classList.remove('hidden'); }
+    function closeXuiModal() { document.getElementById('xuiModal').classList.add('hidden'); }
+</script>
+
+<!-- Bulk Extend Expiring This Month Modal -->
+<div id="bulkExtendModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-4xl w-full p-6 shadow-xl flex flex-col max-h-[90vh]">
+        <div class="flex justify-between items-center mb-3">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Bulk Extend Expired &amp; Expiring Accounts ({{ current_month_label }})</h3>
+                <p class="text-xs text-slate-500">Trial accounts are excluded. Expand shared User IDs to select only the person(s) who paid — XUI extends the line once per User ID.</p>
+            </div>
+            <button type="button" onclick="closeBulkExtendModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+        </div>
+
+        {% if bulk_extend_candidates %}
+        <form method="POST" action="/bulk-extend" class="flex flex-col flex-1 overflow-hidden space-y-4" autocomplete="off">
+            <input type="hidden" name="filter" value="{{ active_filter }}">
+            <input type="hidden" name="search" value="{{ search }}">
+
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="toggleAllBulkChecks(true)" class="text-xs font-medium px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100">Select All</button>
+                    <button type="button" onclick="toggleAllBulkChecks(false)" class="text-xs font-medium px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100">Deselect All</button>
+                    <span id="bulkSelectedCount" class="text-xs font-semibold text-indigo-700 ml-2">{{ bulk_extend_total_people }} selected</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label for="bulkMonths" class="text-xs font-semibold text-slate-600 uppercase">Extend By:</label>
+                    <select id="bulkMonths" name="months" class="border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white font-medium">
+                        <option value="1" selected>+1 Month</option>
+                        <option value="3">+3 Months</option>
+                        <option value="12">+1 Year (12 Months)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-200 flex-1">
+                {% for g in bulk_extend_candidates %}
+                    {% if not g.is_shared %}
+                        {% set s = g.members[0] %}
+                        <label class="flex items-center justify-between p-3 hover:bg-slate-50 cursor-pointer gap-4">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <input type="checkbox" name="sub_ids" value="{{ s.id }}" checked onchange="updateBulkCount()" class="bulk-sub-checkbox w-4 h-4 text-indigo-600 rounded border-slate-300">
+                                <div class="min-w-0">
+                                    <div class="text-sm font-semibold text-slate-900">
+                                        {{ s.lastname }}, {{ s.firstname }}
+                                        <span class="font-mono text-xs font-normal text-slate-500 ml-1.5">({{ s.userid or 'no userid' }})</span>
+                                    </div>
+                                    {% if s.notes %}
+                                    <div class="text-xs text-slate-500">{{ s.notes }}</div>
+                                    {% endif %}
+                                </div>
+                            </div>
+                            <span class="text-xs font-medium {{ 'bg-red-100 text-red-800' if s.expiry_status == 'expired' else 'bg-amber-100 text-amber-800' }} px-2.5 py-1 rounded-full whitespace-nowrap">
+                                {{ 'Expired' if s.expiry_status == 'expired' else 'Exp' }}: {{ s.expirydate }}
+                            </span>
+                        </label>
+                    {% else %}
+                        <div class="bg-amber-50/40">
+                            <div class="flex items-center justify-between p-3 hover:bg-amber-50 gap-4">
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <input type="checkbox" id="grp-chk-{{ loop.index }}" onchange="toggleSharedGroup('{{ loop.index }}', this.checked)" class="shared-group-master w-4 h-4 text-indigo-600 rounded border-slate-300" data-group="{{ loop.index }}">
+                                    <button type="button" onclick="toggleSharedDrawer('{{ loop.index }}')" class="flex items-center gap-2 text-left min-w-0">
+                                        <span id="grp-arrow-{{ loop.index }}" class="text-slate-600 font-mono text-xs w-4 inline-block">&#9662;</span>
+                                        <div>
+                                            <div class="text-sm font-semibold text-slate-900 flex flex-wrap items-center gap-2">
+                                                <span>{{ g.members | map(attribute='lastname') | unique | join(' / ') }}</span>
+                                                <span class="font-mono text-xs font-normal text-slate-600">({{ g.userid }})</span>
+                                                <span class="text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 rounded-full">
+                                                    Shared Account ({{ g.shared_count }} people) — select who paid
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </button>
+                                </div>
+                                <button type="button" onclick="toggleSharedDrawer('{{ loop.index }}')" class="text-xs font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap">
+                                    Show / Hide Members
+                                </button>
+                            </div>
+
+                            <div id="grp-drawer-{{ loop.index }}" class="pl-10 pr-4 pb-3 space-y-1.5 border-t border-amber-200/70 bg-white/70 pt-2">
+                                {% for m in g.members %}
+                                <label class="flex items-center justify-between p-2 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50/40 cursor-pointer gap-4">
+                                    <div class="flex items-center gap-3 min-w-0">
+                                        <input type="checkbox" name="sub_ids" value="{{ m.id }}"
+                                               {{ 'checked' if m.expiry_status in ('expiring_month', 'expired') else '' }}
+                                               data-group="{{ loop.index }}"
+                                               onchange="syncGroupMaster('{{ loop.index }}'); updateBulkCount();"
+                                               class="bulk-sub-checkbox grp-member-{{ loop.index }} w-4 h-4 text-indigo-600 rounded border-slate-300">
+                                        <div class="min-w-0">
+                                            <div class="text-sm font-medium text-slate-900">
+                                                {{ m.lastname }}, {{ m.firstname }}
+                                            </div>
+                                            {% if m.notes %}
+                                            <div class="text-xs text-slate-500">{{ m.notes }}</div>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                    <span class="text-xs font-medium {{ 'bg-red-100 text-red-800' if m.expiry_status == 'expired' else ('bg-amber-100 text-amber-800' if m.expiry_status == 'expiring_month' else 'bg-emerald-100 text-emerald-800') }} px-2.5 py-1 rounded-full whitespace-nowrap">
+                                        {{ 'Expired' if m.expiry_status == 'expired' else ('Exp' if m.expiry_status == 'expiring_month' else 'Active') }}: {{ m.expirydate }}
+                                    </span>
+                                </label>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+
+            <div class="flex items-center justify-between pt-2 border-t border-slate-200">
+                <span class="text-xs text-slate-500">
+                    XUI Sync is <strong>{{ 'ON (will deduct credits in XUI)' if xui_enabled and xui_phpsessid else 'OFF (local DB only)' }}</strong>
+                </span>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeBulkExtendModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm">Cancel</button>
+                    <button type="submit" id="bulkSubmitBtn" class="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-semibold">
+                        Confirm &amp; Extend ({{ bulk_extend_total_people }})
+                    </button>
+                </div>
+            </div>
+        </form>
+        {% else %}
+        <div class="p-6 text-center text-sm text-slate-600 bg-slate-50 rounded-lg border border-slate-200 my-2">
+            No expired or expiring non-trial accounts found through the end of {{ current_month_label }}.
+        </div>
+        <div class="flex justify-end pt-2">
+            <button type="button" onclick="closeBulkExtendModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm">Close</button>
+        </div>
+        {% endif %}
+    </div>
+</div>
+<script>
+    function toggleSharedDrawer(groupIdx) {
+        const drawer = document.getElementById("grp-drawer-" + groupIdx);
+        const arrow = document.getElementById("grp-arrow-" + groupIdx);
+        if (!drawer) return;
+        const hidden = drawer.classList.toggle("hidden");
+        if (arrow) arrow.innerHTML = hidden ? "&#9656;" : "&#9662;";
+    }
+    function toggleSharedGroup(groupIdx, state) {
+        document.querySelectorAll(".grp-member-" + groupIdx).forEach(cb => cb.checked = state);
+        syncGroupMaster(groupIdx);
+        updateBulkCount();
+    }
+    function syncGroupMaster(groupIdx) {
+        const master = document.getElementById("grp-chk-" + groupIdx);
+        const members = Array.from(document.querySelectorAll(".grp-member-" + groupIdx));
+        if (!master || members.length === 0) return;
+        const checkedCount = members.filter(cb => cb.checked).length;
+        master.checked = checkedCount === members.length;
+        master.indeterminate = checkedCount > 0 && checkedCount < members.length;
+    }
+    function syncAllGroupMasters() {
+        document.querySelectorAll(".shared-group-master").forEach(m => {
+            syncGroupMaster(m.getAttribute("data-group"));
+        });
+    }
+    function openBulkExtendModal() {
+        syncAllGroupMasters();
+        updateBulkCount();
+        document.getElementById("bulkExtendModal").classList.remove("hidden");
+    }
+    function closeBulkExtendModal() {
+        document.getElementById("bulkExtendModal").classList.add("hidden");
+    }
+    function toggleAllBulkChecks(state) {
+        document.querySelectorAll(".bulk-sub-checkbox").forEach(cb => cb.checked = state);
+        syncAllGroupMasters();
+        updateBulkCount();
+    }
+    function updateBulkCount() {
+        const checked = document.querySelectorAll(".bulk-sub-checkbox:checked").length;
+        const countEl = document.getElementById("bulkSelectedCount");
+        const btnEl = document.getElementById("bulkSubmitBtn");
+        if (countEl) countEl.textContent = checked + " selected";
+        if (btnEl) {
+            btnEl.textContent = "Confirm & Extend (" + checked + ")";
+            btnEl.disabled = checked === 0;
+            btnEl.classList.toggle("opacity-50", checked === 0);
+        }
+    }
+</script>
+
+
+
+<!-- Renewal Email Template Modal -->
+<div id="emailTemplateModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-2xl w-full p-6 shadow-xl space-y-4">
+        <div class="flex justify-between items-center border-b border-slate-200 pb-3">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Renewal Email Template</h3>
+                <p class="text-xs text-slate-500">Use <code class="bg-slate-100 px-1 rounded">{month}</code> to auto-insert <strong>{{ current_month_label }}</strong>. Saved automatically in your browser.</p>
+            </div>
+            <button type="button" onclick="closeEmailTemplateModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+        </div>
+
+        <div class="space-y-3">
+            <div>
+                <div class="flex justify-between items-center mb-1">
+                    <label for="bulkEmailSubject" class="block text-xs font-semibold text-slate-600 uppercase">Subject Line</label>
+                    <span class="text-xs text-slate-500">Recipients (BCC): <strong id="emailBccCount">0</strong></span>
+                </div>
+                <input type="text" id="bulkEmailSubject"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+
+            <div>
+                <label for="bulkEmailBody" class="block text-xs font-semibold text-slate-600 uppercase mb-1">Email Body</label>
+                <textarea id="bulkEmailBody" rows="8"
+                          class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-sans focus:outline-none focus:ring-2 focus:ring-amber-500" autocomplete="off" data-lpignore="true" data-1p-ignore></textarea>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs">
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="copyEmailField('bcc')" class="px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100 font-medium">Copy BCC Emails</button>
+                    <button type="button" onclick="copyEmailField('body')" class="px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100 font-medium">Copy Body Text</button>
+                </div>
+                <button type="button" onclick="resetEmailTemplate()" class="text-slate-500 hover:text-slate-800 underline">Reset to Default</button>
+            </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-3 border-t border-slate-200">
+            <span id="emailTemplateStatus" class="text-xs font-medium text-emerald-700"></span>
+            <div class="flex gap-2">
+                <button type="button" onclick="closeEmailTemplateModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm">Close</button>
+                <button type="button" onclick="saveEmailTemplate()" class="px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-900 text-sm font-semibold">Save Template</button>
+                <button type="button" onclick="saveEmailTemplate(); openBulkExpiringEmail(event);" class="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 text-sm font-semibold">Save &amp; Send Email</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script id="bulk-bcc-data" type="application/json">{{ valid_bcc_emails | default([]) | tojson }}</script>
+<script>
+    const CURRENT_MONTH_LABEL = {{ current_month_label | default("") | tojson }};
+    const DEFAULT_EMAIL_SUBJECT = "IPTV Subscription Renewal Reminder ({month})";
+    const DEFAULT_EMAIL_BODY =
+        "Hi there,\n\n" +
+        "Just a friendly reminder that your IPTV subscription is coming up for renewal for {month}.\n\n" +
+        "Please reply to let me know if you would like to renew (1 Month, 3 Months, or 1 Year) so there is no interruption to your service.\n\n" +
+        "Thanks!";
+
+    function getBccList() {
+        try {
+            const raw = document.getElementById("bulk-bcc-data").textContent;
+            return JSON.parse(raw) || [];
+        } catch (err) {
+            return [];
+        }
+    }
+
+    function loadEmailTemplateFields() {
+        const subjEl = document.getElementById("bulkEmailSubject");
+        const bodyEl = document.getElementById("bulkEmailBody");
+        const countEl = document.getElementById("emailBccCount");
+        if (subjEl) subjEl.value = localStorage.getItem("iptv_email_subject") || DEFAULT_EMAIL_SUBJECT;
+        if (bodyEl) bodyEl.value = localStorage.getItem("iptv_email_body") || DEFAULT_EMAIL_BODY;
+        if (countEl) countEl.textContent = getBccList().length;
+    }
+
+    function openEmailTemplateModal() {
+        loadEmailTemplateFields();
+        const statusEl = document.getElementById("emailTemplateStatus");
+        if (statusEl) statusEl.textContent = "";
+        document.getElementById("emailTemplateModal").classList.remove("hidden");
+    }
+
+    function closeEmailTemplateModal() {
+        document.getElementById("emailTemplateModal").classList.add("hidden");
+    }
+
+    function saveEmailTemplate() {
+        const subjEl = document.getElementById("bulkEmailSubject");
+        const bodyEl = document.getElementById("bulkEmailBody");
+        if (subjEl) localStorage.setItem("iptv_email_subject", subjEl.value);
+        if (bodyEl) localStorage.setItem("iptv_email_body", bodyEl.value);
+        const statusEl = document.getElementById("emailTemplateStatus");
+        if (statusEl) {
+            statusEl.textContent = "Template saved.";
+            setTimeout(() => { statusEl.textContent = ""; }, 2500);
+        }
+    }
+
+    function resetEmailTemplate() {
+        localStorage.removeItem("iptv_email_subject");
+        localStorage.removeItem("iptv_email_body");
+        loadEmailTemplateFields();
+        const statusEl = document.getElementById("emailTemplateStatus");
+        if (statusEl) statusEl.textContent = "Reset to default.";
+    }
+
+    function renderTemplateText(raw) {
+        return (raw || "").replace(/\{month\}/gi, CURRENT_MONTH_LABEL);
+    }
+
+    function copyEmailField(kind) {
+        loadEmailTemplateFields();
+        let text = "";
+        if (kind === "bcc") {
+            text = getBccList().join(", ");
+        } else {
+            text = renderTemplateText(document.getElementById("bulkEmailBody").value);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => {
+                const statusEl = document.getElementById("emailTemplateStatus");
+                if (statusEl) statusEl.textContent = (kind === "bcc" ? "BCC list" : "Body text") + " copied to clipboard.";
+            });
+        }
+    }
+
+    function openSingleExpiringEmail(btn) {
+        const d = btn.dataset;
+        const first = (d.firstname || "there").trim() || "there";
+        const to = (d.email || "").trim();
+        const userid = (d.userid || "N/A").trim();
+        const expiry = (d.expirydate || "upcoming").trim();
+        const conns = String(d.connections || "1").trim();
+
+        if (!to) {
+            alert("No valid email address for this subscriber.");
+            return;
+        }
+
+        const subject = "Subscription Renewal Reminder (" + userid + ")";
+        const body = [
+            "Hi " + first + ",",
+            "",
+            "Just a friendly reminder that your subscription (" + userid + ", " + conns + " connection" + (conns === "1" ? "" : "s") + ") is set to expire on " + expiry + ".",
+            "",
+            "Please reply to this email if you would like to renew or extend your service.",
+            "",
+            "Thanks!"
+        ].join("\n");
+
+        const gmailUrl = "https://mail.google.com/mail/?authuser=613koditv@gmail.com&view=cm&fs=1"
+            + "&to=" + encodeURIComponent(to)
+            + "&su=" + encodeURIComponent(subject)
+            + "&body=" + encodeURIComponent(body);
+
+        window.open(gmailUrl, "_blank", "noopener,noreferrer");
+    }
+
+    function openBulkExpiringEmail(e) {
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+        const bccInput = document.getElementById("bccEmailsInput");
+        const bccFromInput = bccInput ? bccInput.value.split(",").map(s => s.trim()).filter(Boolean).join(",") : "";
+        const bcc = bccFromInput || (typeof getBccList === "function" ? getBccList().join(",") : "");
+        const rawSubject = localStorage.getItem("iptv_email_subject") || DEFAULT_EMAIL_SUBJECT;
+        const rawBody = localStorage.getItem("iptv_email_body") || DEFAULT_EMAIL_BODY;
+
+        const subject = renderTemplateText(rawSubject);
+        const body = renderTemplateText(rawBody);
+        const encodedBody = encodeURIComponent(body).replace(/%0A/g, "%0D%0A");
+
+        const fullMailto = "https://mail.google.com/mail/?authuser=613koditv@gmail.com&view=cm&fs=1&bcc=" + encodeURIComponent(bcc) + "&su=" + encodeURIComponent(subject) +
+            "&body=" + encodedBody;
+
+        if (fullMailto.length > 1950) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(body).catch(() => {});
+            }
+            const shortMailto = "https://mail.google.com/mail/?authuser=613koditv@gmail.com&view=cm&fs=1&bcc=" + encodeURIComponent(bcc) + "&su=" + encodeURIComponent(subject);
+            window.open(shortMailto, "_blank", "noopener,noreferrer");
+            alert("Because there are many BCC addresses, your email body was copied to your clipboard—press Cmd+V inside the compose window.");
+        } else {
+            window.open(fullMailto, "_blank", "noopener,noreferrer");
+        }
+        return false;
+    }
+
+    document.addEventListener("DOMContentLoaded", loadEmailTemplateFields);
+</script>
+<!-- End Renewal Email Template Modal -->
+
+
+<!-- Announcement Email Modal -->
+<div id="announcementModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-2xl w-full p-6 shadow-xl space-y-4">
+        <div class="flex justify-between items-center border-b border-slate-200 pb-3">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Send Announcement Email</h3>
+                <p class="text-xs text-slate-500">Broadcast maintenance updates, app changes, or service news via BCC. Saved in your browser.</p>
+            </div>
+            <button type="button" onclick="closeAnnouncementModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+        </div>
+
+        <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs">
+                <div class="flex items-center gap-4">
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                        <input type="radio" name="announceAudience" value="active" checked onchange="updateAnnouncementCount()" class="text-indigo-600">
+                        <span>Active &amp; Expiring Only</span>
+                    </label>
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                        <input type="radio" name="announceAudience" value="all" onchange="updateAnnouncementCount()" class="text-indigo-600">
+                        <span>All Subscribers (incl. Expired)</span>
+                    </label>
+                </div>
+                <span class="text-slate-600">Recipients (BCC): <strong id="announceBccCount">0</strong></span>
+            </div>
+
+            <div>
+                <label for="announceEmailSubject" class="block text-xs font-semibold text-slate-600 uppercase mb-1">Subject Line</label>
+                <input type="text" id="announceEmailSubject"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+
+            <div>
+                <label for="announceEmailBody" class="block text-xs font-semibold text-slate-600 uppercase mb-1">Announcement Message</label>
+                <textarea id="announceEmailBody" rows="8"
+                          class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-sans focus:outline-none focus:ring-2 focus:ring-indigo-500" autocomplete="off" data-lpignore="true" data-1p-ignore></textarea>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs">
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="copyAnnouncementField('bcc')" class="px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100 font-medium">Copy BCC Emails</button>
+                    <button type="button" onclick="copyAnnouncementField('body')" class="px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100 font-medium">Copy Message Body</button>
+                </div>
+                <button type="button" onclick="resetAnnouncementTemplate()" class="text-slate-500 hover:text-slate-800 underline">Reset to Default</button>
+            </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-3 border-t border-slate-200">
+            <span id="announceStatus" class="text-xs font-medium text-emerald-700"></span>
+            <div class="flex gap-2">
+                <button type="button" onclick="closeAnnouncementModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm">Close</button>
+                <button type="button" onclick="saveAnnouncementTemplate()" class="px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-900 text-sm font-semibold">Save Draft</button>
+                <button type="button" onclick="saveAnnouncementTemplate(); sendAnnouncementEmail();" class="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-semibold">Open Email Client</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script id="announce-active-bcc" type="application/json">{{ active_bcc_emails | default([]) | tojson }}</script>
+<script id="announce-all-bcc" type="application/json">{{ all_bcc_emails | default([]) | tojson }}</script>
+<script>
+    const DEFAULT_ANNOUNCE_SUBJECT = "Important IPTV Service Update";
+    const DEFAULT_ANNOUNCE_BODY =
+        "Hi everyone,\n\n" +
+        "Here is a quick service update regarding your IPTV subscription:\n\n" +
+        "- [Enter announcement details here]\n\n" +
+        "If you have any questions or need assistance, just reply directly to this email.\n\n" +
+        "Thanks!";
+
+    function getSelectedAnnouncementBcc() {
+        const selected = document.querySelector("input[name='announceAudience']:checked");
+        const mode = selected ? selected.value : "active";
+        const scriptId = mode === "all" ? "announce-all-bcc" : "announce-active-bcc";
+        try {
+            return JSON.parse(document.getElementById(scriptId).textContent) || [];
+        } catch (err) {
+            return [];
+        }
+    }
+
+    function updateAnnouncementCount() {
+        const countEl = document.getElementById("announceBccCount");
+        if (countEl) countEl.textContent = getSelectedAnnouncementBcc().length;
+    }
+
+    function openAnnouncementModal() {
+        const subjEl = document.getElementById("announceEmailSubject");
+        const bodyEl = document.getElementById("announceEmailBody");
+        const statusEl = document.getElementById("announceStatus");
+        if (subjEl) subjEl.value = localStorage.getItem("iptv_announce_subject") || DEFAULT_ANNOUNCE_SUBJECT;
+        if (bodyEl) bodyEl.value = localStorage.getItem("iptv_announce_body") || DEFAULT_ANNOUNCE_BODY;
+        if (statusEl) statusEl.textContent = "";
+        updateAnnouncementCount();
+        document.getElementById("announcementModal").classList.remove("hidden");
+    }
+
+    function closeAnnouncementModal() {
+        document.getElementById("announcementModal").classList.add("hidden");
+    }
+
+    function saveAnnouncementTemplate() {
+        const subjEl = document.getElementById("announceEmailSubject");
+        const bodyEl = document.getElementById("announceEmailBody");
+        if (subjEl) localStorage.setItem("iptv_announce_subject", subjEl.value);
+        if (bodyEl) localStorage.setItem("iptv_announce_body", bodyEl.value);
+        const statusEl = document.getElementById("announceStatus");
+        if (statusEl) {
+            statusEl.textContent = "Announcement draft saved.";
+            setTimeout(() => { statusEl.textContent = ""; }, 2500);
+        }
+    }
+
+    function resetAnnouncementTemplate() {
+        localStorage.removeItem("iptv_announce_subject");
+        localStorage.removeItem("iptv_announce_body");
+        openAnnouncementModal();
+        const statusEl = document.getElementById("announceStatus");
+        if (statusEl) statusEl.textContent = "Reset to default.";
+    }
+
+    function copyAnnouncementField(kind) {
+        let text = "";
+        if (kind === "bcc") {
+            text = getSelectedAnnouncementBcc().join(", ");
+        } else {
+            text = document.getElementById("announceEmailBody").value || "";
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => {
+                const statusEl = document.getElementById("announceStatus");
+                if (statusEl) statusEl.textContent = (kind === "bcc" ? "BCC list" : "Message body") + " copied to clipboard.";
+            });
+        }
+    }
+
+    function sendAnnouncementEmail() {
+        const bccList = getSelectedAnnouncementBcc();
+        const bcc = bccList.join(",");
+        const subject = (document.getElementById("announceEmailSubject").value || DEFAULT_ANNOUNCE_SUBJECT).trim();
+        const body = document.getElementById("announceEmailBody").value || DEFAULT_ANNOUNCE_BODY;
+        const encodedBody = encodeURIComponent(body).replace(/%0A/g, "%0D%0A");
+
+        const fullMailto = "https://mail.google.com/mail/?authuser=613koditv@gmail.com&view=cm&fs=1&bcc=" + encodeURIComponent(bcc) + "&su=" + encodeURIComponent(subject) +
+            "&body=" + encodedBody;
+
+        if (fullMailto.length > 1950) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(body).catch(() => {});
+            }
+            const shortMailto = "https://mail.google.com/mail/?authuser=613koditv@gmail.com&view=cm&fs=1&bcc=" + encodeURIComponent(bcc) + "&su=" + encodeURIComponent(subject);
+            window.open(shortMailto, "_blank", "noopener,noreferrer");
+            alert("Because there are many BCC addresses (" + bccList.length + "), your announcement body was copied to your clipboard—press Cmd+V inside the compose window.");
+        } else {
+            window.open(fullMailto, "_blank", "noopener,noreferrer");
+        }
+    }
+</script>
+<!-- End Announcement Email Modal -->
+
+
+<!-- Single-Subscriber Renewal Email Modal -->
+<div id="singleEmailModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-xl shadow-xl border border-slate-200 max-w-lg w-full p-6">
+        <div class="flex items-center justify-between mb-4">
+            <div>
+                <h3 class="text-lg font-semibold text-slate-900">Send Renewal Email</h3>
+                <p class="text-xs text-slate-500">Opens in Gmail as <span class="font-mono font-medium text-slate-700">613koditv@gmail.com</span></p>
+            </div>
+            <button type="button" onclick="closeSingleEmailModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">&times;</button>
+        </div>
+        <div class="space-y-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">To</label>
+                <input type="text" id="singleEmailTo" readonly
+                       class="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-700" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Subject</label>
+                <input type="text" id="singleEmailSubject"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Message</label>
+                <textarea id="singleEmailBody" rows="7"
+                          class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" autocomplete="off" data-lpignore="true" data-1p-ignore></textarea>
+            </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 mt-5 pt-4 border-t border-slate-200">
+            <button type="button" onclick="copySingleEmailBody(this)"
+                    class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition">
+                Copy Message
+            </button>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="closeSingleEmailModal()"
+                        class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg transition">
+                    Cancel
+                </button>
+                <a id="singleEmailComposeLink" href="#" target="_blank" rel="noopener noreferrer" onclick="updateSingleEmailLinks()"
+                   class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow-sm transition">
+                    Open in Gmail (613koditv)
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function updateSingleEmailLinks() {
+    const to = document.getElementById("singleEmailTo").value.trim();
+    const subject = document.getElementById("singleEmailSubject").value;
+    const body = document.getElementById("singleEmailBody").value;
+
+    const gmailUrl = "https://mail.google.com/mail/?authuser=613koditv@gmail.com&view=cm&fs=1"
+        + "&to=" + encodeURIComponent(to)
+        + "&su=" + encodeURIComponent(subject)
+        + "&body=" + encodeURIComponent(body);
+
+    document.getElementById("singleEmailComposeLink").setAttribute("href", gmailUrl);
+}
+
+function openSingleEmailModal(btn) {
+    const first = btn.dataset.firstname || "there";
+    const email = btn.dataset.email || "";
+    const userid = btn.dataset.userid || "N/A";
+    const expiry = btn.dataset.expirydate || "upcoming";
+    const conns = btn.dataset.connections || "1";
+
+    document.getElementById("singleEmailTo").value = email;
+    document.getElementById("singleEmailSubject").value = "Subscription Renewal Reminder (" + userid + ")";
+    document.getElementById("singleEmailBody").value = [
+        "Hi " + first + ",",
+        "",
+        "Just a friendly reminder that your subscription (" + userid + ", " + conns + " connection" + (conns === "1" ? "" : "s") + ") is set to expire on " + expiry + ".",
+        "",
+        "Please reply to this email if you would like to renew or extend your service.",
+        "",
+        "Thanks!"
+    ].join("\n");
+
+    updateSingleEmailLinks();
+    const modal = document.getElementById("singleEmailModal");
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+}
+
+function closeSingleEmailModal() {
+    const modal = document.getElementById("singleEmailModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function copySingleEmailBody(btn) {
+    const body = document.getElementById("singleEmailBody").value;
+    navigator.clipboard.writeText(body).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1500);
+    });
+}
+
+document.getElementById("singleEmailSubject").addEventListener("input", updateSingleEmailLinks);
+document.getElementById("singleEmailBody").addEventListener("input", updateSingleEmailLinks);
+</script>
+
+<!-- XUI Expiring Within 7 Days Modal -->
+<div id="xuiExpiringModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-xl shadow-xl border border-slate-200 max-w-4xl w-full max-h-[90vh] flex flex-col">
+        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+            <div class="flex items-center gap-3">
+                <h3 class="text-lg font-bold text-slate-900">XUI Accounts Expiring Within 7 Days</h3>
+                <span id="xuiCreditsBadge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                    Credits: —
+                </span>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="loadXuiExpiringData()" class="px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition">
+                    Refresh
+                </button>
+                <button type="button" onclick="closeXuiExpiringModal()" class="text-slate-400 hover:text-slate-600 text-2xl leading-none">&times;</button>
+            </div>
+        </div>
+
+        <div id="xuiExpiringStatus" class="px-6 py-8 text-center text-sm text-slate-500">
+            Loading live XUI panel data...
+        </div>
+
+        <form id="xuiExpiringForm" method="POST" action="/xui/extend-week" class="hidden flex-1 flex flex-col overflow-hidden" autocomplete="off">
+            <div class="overflow-y-auto px-6 py-3 flex-1">
+                <table class="w-full text-left border-collapse text-sm">
+                    <thead>
+                        <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                            <th class="py-2 pr-3 w-8">
+                                <input type="checkbox" id="xuiSelectAll" onchange="toggleAllXuiWeek(this)" class="rounded border-slate-300">
+                            </th>
+                            <th class="py-2 px-2">XUI User</th>
+                            <th class="py-2 px-2">Local Subscriber</th>
+                            <th class="py-2 px-2">Conn</th>
+                            <th class="py-2 px-2">XUI Expiry</th>
+                            <th class="py-2 pl-2 text-right">Time Left</th>
+                        </tr>
+                    </thead>
+                    <tbody id="xuiExpiringTbody" class="divide-y divide-slate-100"></tbody>
+                </table>
+            </div>
+
+            <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 rounded-b-xl">
+                <div class="text-xs text-slate-600">
+                    Selected: <strong id="xuiSelectedCount">0</strong> account(s)
+                    <span id="xuiCreditWarning" class="ml-2 font-semibold text-rose-600 hidden"></span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="closeXuiExpiringModal()" class="px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg transition">
+                        Cancel
+                    </button>
+                    <button type="submit" name="months" value="1" id="xuiBtn1M"
+                            onclick="return confirmXuiExtend(1)"
+                            class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg shadow-sm transition">
+                        Extend +1M (<span id="xuiCost1M">0</span> cr)
+                    </button>
+                    <button type="submit" name="months" value="3" id="xuiBtn3M"
+                            onclick="return confirmXuiExtend(3)"
+                            class="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg shadow-sm transition">
+                        Extend +3M (<span id="xuiCost3M">0</span> cr)
+                    </button>
+                    <button type="submit" name="months" value="12" id="xuiBtn12M"
+                            onclick="return confirmXuiExtend(12)"
+                            class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg shadow-sm transition">
+                        Extend +1Y (<span id="xuiCost12M">0</span> cr)
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+let currentXuiCredits = 0;
+
+function openXuiExpiringModal() {
+    const modal = document.getElementById("xuiExpiringModal");
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    loadXuiExpiringData();
+}
+
+function closeXuiExpiringModal() {
+    const modal = document.getElementById("xuiExpiringModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function loadXuiExpiringData() {
+    const statusEl = document.getElementById("xuiExpiringStatus");
+    const formEl = document.getElementById("xuiExpiringForm");
+    const badgeEl = document.getElementById("xuiCreditsBadge");
+
+    statusEl.className = "px-6 py-8 text-center text-sm text-slate-500";
+    statusEl.textContent = "Fetching live credits and expiring lines from XUI...";
+    statusEl.classList.remove("hidden");
+    formEl.classList.add("hidden");
+
+    fetch("/xui/expiring-week")
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || data.error) {
+                statusEl.className = "px-6 py-8 text-center text-sm text-rose-600 font-medium";
+                statusEl.textContent = data.error || "Failed to load XUI data.";
+                badgeEl.textContent = "Credits: —";
+                return;
+            }
+
+            currentXuiCredits = Number(data.credits || 0);
+            badgeEl.textContent = "Available Credits: " + currentXuiCredits;
+            badgeEl.className = currentXuiCredits > 0
+                ? "px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800"
+                : "px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800";
+
+            const lines = data.lines || [];
+            if (lines.length === 0) {
+                statusEl.className = "px-6 py-8 text-center text-sm text-emerald-700 font-medium";
+                statusEl.textContent = "No XUI lines are expiring within the next 7 days.";
+                return;
+            }
+
+            const tbody = document.getElementById("xuiExpiringTbody");
+            tbody.innerHTML = "";
+            lines.forEach(item => {
+                const tr = document.createElement("tr");
+                tr.className = "hover:bg-slate-50";
+                const daysBadge = item.is_expired
+                    ? `<span class="px-2 py-0.5 rounded text-xs font-semibold bg-rose-100 text-rose-800">Expired (${Math.abs(item.days_left)}d ago)</span>`
+                    : `<span class="px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800">${item.days_left}d left</span>`;
+                const localCell = item.local_name
+                    ? `<span class="font-medium text-slate-800">${item.local_name}</span>`
+                    : `<span class="text-slate-400 italic">Unmatched</span>`;
+
+                tr.innerHTML = `
+                    <td class="py-2.5 pr-3">
+                        <input type="checkbox" name="usernames" value="${item.username}" onchange="updateXuiCreditSelection()" class="xui-week-cb rounded border-slate-300">
+                    </td>
+                    <td class="py-2.5 px-2 font-mono text-xs font-semibold text-slate-900">${item.username}</td>
+                    <td class="py-2.5 px-2 text-xs">${localCell}</td>
+                    <td class="py-2.5 px-2 text-xs text-slate-600">${item.max_connections}</td>
+                    <td class="py-2.5 px-2 text-xs font-mono text-slate-700">${item.exp_date}</td>
+                    <td class="py-2.5 pl-2 text-right">${daysBadge}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            document.getElementById("xuiSelectAll").checked = false;
+            updateXuiCreditSelection();
+            statusEl.classList.add("hidden");
+            formEl.classList.remove("hidden");
+        })
+        .catch(err => {
+            statusEl.className = "px-6 py-8 text-center text-sm text-rose-600 font-medium";
+            statusEl.textContent = "Network error loading XUI data: " + err;
+        });
+}
+
+function toggleAllXuiWeek(master) {
+    document.querySelectorAll(".xui-week-cb").forEach(cb => { cb.checked = master.checked; });
+    updateXuiCreditSelection();
+}
+
+function updateXuiCreditSelection() {
+    const count = document.querySelectorAll(".xui-week-cb:checked").length;
+    document.getElementById("xuiSelectedCount").textContent = count;
+
+    const cost1 = count * 1;
+    const cost3 = count * 3;
+    const cost12 = count * 12;
+
+    document.getElementById("xuiCost1M").textContent = cost1;
+    document.getElementById("xuiCost3M").textContent = cost3;
+    document.getElementById("xuiCost12M").textContent = cost12;
+
+    const btn1 = document.getElementById("xuiBtn1M");
+    const btn3 = document.getElementById("xuiBtn3M");
+    const btn12 = document.getElementById("xuiBtn12M");
+    const warn = document.getElementById("xuiCreditWarning");
+
+    btn1.disabled = (count === 0 || cost1 > currentXuiCredits);
+    btn3.disabled = (count === 0 || cost3 > currentXuiCredits);
+    btn12.disabled = (count === 0 || cost12 > currentXuiCredits);
+
+    if (count > 0 && cost1 > currentXuiCredits) {
+        warn.textContent = `Insufficient credits (${currentXuiCredits} available, need ${cost1}+)`;
+        warn.classList.remove("hidden");
+    } else {
+        warn.classList.add("hidden");
+    }
+}
+
+function confirmXuiExtend(months) {
+    const count = document.querySelectorAll(".xui-week-cb:checked").length;
+    const cost = count * months;
+    if (count === 0 || cost > currentXuiCredits) return false;
+    return confirm(`Extend ${count} XUI account(s) by +${months} month(s) using ${cost} credit(s) (${currentXuiCredits - cost} remaining)?`);
+}
+</script>
+
+
+<script>
+let cachedSlotState = { key: "", candidates: [], index: 0 };
+
+function findNextAvailableSlot(mode) {
+    const isEdit = (mode === "edit");
+    const uidInput = document.getElementById(isEdit ? "editUserid" : "addUseridInput");
+    const connInput = document.getElementById(isEdit ? "editConnections" : "addConnectionsInput");
+    const hintEl = document.getElementById(isEdit ? "editSlotHint" : "addSlotHint");
+
+    const connections = Math.max(1, parseInt(connInput ? connInput.value : "1", 10) || 1);
+    let excludeId = 0;
+    if (isEdit) {
+        const editForm = document.getElementById("editForm");
+        if (editForm && editForm.action) {
+            const m = editForm.action.match(/\/edit\/(\d+)/);
+            if (m) excludeId = parseInt(m[1], 10);
+        }
+    }
+
+    const reqKey = `${mode}:${connections}:${excludeId}`;
+    // If clicking repeatedly with the same connection count, cycle through matching candidate slots
+    if (cachedSlotState.key === reqKey && cachedSlotState.candidates.length > 1) {
+        cachedSlotState.index = (cachedSlotState.index + 1) % cachedSlotState.candidates.length;
+        applySlotCandidate(uidInput, hintEl, cachedSlotState.candidates, cachedSlotState.index, connections);
+        return;
+    }
+
+    hintEl.className = "text-[11px] text-slate-500 mt-1";
+    hintEl.textContent = "Checking XUI lines & local slots...";
+    hintEl.classList.remove("hidden");
+
+    fetch(`/xui/next-available-slot?connections=${connections}&exclude_id=${excludeId}`)
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || data.error) {
+                cachedSlotState = { key: "", candidates: [], index: 0 };
+                hintEl.className = "text-[11px] text-rose-600 font-medium mt-1";
+                hintEl.textContent = data.error || "No available slot found.";
+                return;
+            }
+            const candidates = data.candidates || [data.slot];
+            cachedSlotState = { key: reqKey, candidates: candidates, index: 0 };
+            applySlotCandidate(uidInput, hintEl, candidates, 0, connections);
+        })
+        .catch(err => {
+            hintEl.className = "text-[11px] text-rose-600 font-medium mt-1";
+            hintEl.textContent = "Network error checking XUI slots: " + err;
+        });
+}
+
+function applySlotCandidate(uidInput, hintEl, candidates, idx, neededConn) {
+    const slot = candidates[idx];
+    uidInput.value = slot.userid;
+    const afterAccts = slot.used_accounts + 1;
+    const afterConns = slot.used_connections + neededConn;
+    const cycleNote = candidates.length > 1 ? ` · #${idx + 1}/${candidates.length} (click again for next)` : "";
+    hintEl.className = "text-[11px] text-emerald-700 font-medium mt-1";
+    hintEl.textContent = `Selected ${slot.userid} (${afterAccts}/${slot.max_accounts} users, ${afterConns}/${slot.max_connections} conn${cycleNote})`;
+    hintEl.classList.remove("hidden");
+}
+</script>
+
+
+<!-- UserID Quick Reference Modal -->
+<div id="useridRefModal" class="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px] hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+        <!-- Modal Header -->
+        <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 bg-slate-50/80 border-b border-slate-200">
+            <div>
+                <h3 class="text-base font-bold text-slate-900 tracking-tight">UserID Allocation Quick Reference</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Grouped by XUI UserID &middot; max 3 users &amp; 5 total connections per account</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <div class="relative">
+                    <input type="search" id="useridRefSearch" name="userid_ref_filter_query" autocomplete="off"
+                           data-lpignore="true" data-1p-ignore="true" oninput="renderUseridRefTable()"
+                           placeholder="Filter UserID, name, or date..."
+                           class="w-56 border border-slate-300 rounded-lg pl-3 pr-7 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" autocorrect="off" autocapitalize="off" spellcheck="false" data-form-type="other">
+                    <button type="button" onclick="document.getElementById('useridRefSearch').value=''; renderUseridRefTable();"
+                            title="Clear filter"
+                            class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-sm leading-none">&times;</button>
+                </div>
+                <label class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                    <input type="checkbox" id="useridRefOpenOnly" onchange="renderUseridRefTable()" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                    <span>Open slots only</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                    <input type="checkbox" id="useridRefHideCancelled" checked onchange="renderUseridRefTable()" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                    <span>Hide cancelled</span>
+                </label>
+                <button type="button" onclick="closeUseridRefModal()"
+                        class="text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg w-7 h-7 inline-flex items-center justify-center text-xl leading-none transition">&times;</button>
+            </div>
+        </div>
+
+        <!-- Scrollable Table -->
+        <div class="overflow-y-auto flex-1">
+            <table class="w-full text-left border-collapse text-sm">
+                <thead class="sticky top-0 z-10 bg-slate-100/95 backdrop-blur border-b border-slate-200 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
+                    <tr class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                        <th class="py-2.5 pl-6 pr-3 w-40">UserID</th>
+                        <th class="py-2.5 px-3">
+                            <div class="grid grid-cols-12 items-center gap-2">
+                                <span class="col-span-6">Subscriber</span>
+                                <span class="col-span-2 text-center">Conn</span>
+                                <span class="col-span-4 text-right">Expiry</span>
+                            </div>
+                        </th>
+                        <th class="py-2.5 px-3 text-center w-24">Users</th>
+                        <th class="py-2.5 pl-3 pr-6 text-right w-28">Total Conn</th>
+                    </tr>
+                </thead>
+                <tbody id="useridRefTbody" class="divide-y divide-slate-300/80"></tbody>
+            </table>
+        </div>
+
+        <!-- Footer -->
+        <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+            <span id="useridRefSummary" class="font-medium tabular-nums">0 UserIDs</span>
+            <button type="button" onclick="closeUseridRefModal()"
+                    class="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold rounded-lg transition cursor-pointer">
+                Close
+            </button>
+        </div>
+    </div>
+</div>
+
+<script id="userid-ref-data" type="application/json">
+[
+{% set ref_list = all_subscribers if all_subscribers is defined else subscribers %}
+{% for sub in ref_list %}
+  {
+    "id": {{ sub.id | tojson }},
+    "name": {{ (((sub.firstname ~ '') if sub.firstname is not none else '') ~ ' ' ~ ((sub.lastname ~ '') if sub.lastname is not none else '')).strip() | tojson }},
+    "userid": {{ (((sub.userid ~ '') if sub.userid is not none else '')).strip() | tojson }},
+    "connections": {{ (sub.connections or 1) | int }},
+    "expirydate": {{ (((sub.expirydate ~ '') if sub.expirydate is not none else '')).strip() | tojson }},
+    "notes": {{ (((sub.notes ~ '') if sub.notes is not none else '')).strip() | tojson }}
+  }{{ "," if not loop.last else "" }}
+{% endfor %}
+]
+</script>
+
+<script>
+function naturalUidCompare(a, b) {
+    const pa = a.toLowerCase().split(/(\d+)/);
+    const pb = b.toLowerCase().split(/(\d+)/);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+        if (pa[i] === undefined) return -1;
+        if (pb[i] === undefined) return 1;
+        const na = /^\d+$/.test(pa[i]);
+        const nb = /^\d+$/.test(pb[i]);
+        if (na && nb) {
+            const diff = parseInt(pa[i], 10) - parseInt(pb[i], 10);
+            if (diff !== 0) return diff;
+        } else if (pa[i] !== pb[i]) {
+            return pa[i] < pb[i] ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
+function openUseridRefModal() {
+    const searchEl = document.getElementById("useridRefSearch");
+    if (searchEl && searchEl.value === "admin") searchEl.value = "";
+    renderUseridRefTable();
+    const modal = document.getElementById("useridRefModal");
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+}
+
+function closeUseridRefModal() {
+    const modal = document.getElementById("useridRefModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function escapeHtmlSafe(str) {
+    return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function renderUseridRefTable() {
+    let raw = [];
+    try {
+        raw = JSON.parse(document.getElementById("userid-ref-data").textContent || "[]");
+    } catch (err) {
+        console.error("Failed to parse userid-ref-data:", err);
+    }
+    const query = (document.getElementById("useridRefSearch").value || "").trim().toLowerCase();
+    const hideCancelled = document.getElementById("useridRefHideCancelled").checked;
+    const openOnly = document.getElementById("useridRefOpenOnly").checked;
+
+    const groups = new Map();
+    raw.forEach(sub => {
+        const uid = (sub.userid || "").trim();
+        if (!uid) return;
+        const expLow = (sub.expirydate || "").toLowerCase();
+        const notesLow = (sub.notes || "").toLowerCase();
+        const isCancelled = (expLow === "-----" || expLow === "0000-00-00" || notesLow.startsWith("cancelled"));
+        if (hideCancelled && isCancelled) return;
+
+        const key = uid.toLowerCase();
+        if (!groups.has(key)) {
+            groups.set(key, { userid: uid, members: [], totalConn: 0, activeCount: 0 });
+        }
+        const g = groups.get(key);
+        g.members.push({ ...sub, isCancelled });
+        if (!isCancelled) {
+            g.totalConn += Math.max(1, Number(sub.connections) || 1);
+            g.activeCount += 1;
+        }
+    });
+
+    const sortedGroups = Array.from(groups.values()).sort((a, b) => naturalUidCompare(a.userid, b.userid));
+    const tbody = document.getElementById("useridRefTbody");
+    tbody.innerHTML = "";
+
+    let shownGroups = 0;
+    let totalActiveUsers = 0;
+    let totalActiveConns = 0;
+
+    sortedGroups.forEach((g, idx) => {
+        if (openOnly && (g.activeCount >= 3 || g.totalConn >= 5)) return;
+
+        const matchesQuery = !query
+            || g.userid.toLowerCase().includes(query)
+            || g.members.some(m => (m.name || "").toLowerCase().includes(query) || (m.expirydate || "").toLowerCase().includes(query));
+        if (!matchesQuery) return;
+
+        shownGroups += 1;
+        totalActiveUsers += g.activeCount;
+        totalActiveConns += g.totalConn;
+
+        // Sort members alphabetically inside each UserID group
+        const membersSorted = [...g.members].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+
+        const userBadgeClass = g.activeCount > 3
+            ? "bg-rose-100 text-rose-800 border-rose-200"
+            : (g.activeCount === 3 ? "bg-amber-100 text-amber-800 border-amber-200" : "bg-emerald-100 text-emerald-800 border-emerald-200");
+        const connBadgeClass = g.totalConn > 5
+            ? "bg-rose-100 text-rose-800 border-rose-200"
+            : (g.totalConn === 5 ? "bg-amber-100 text-amber-800 border-amber-200" : "bg-slate-100 text-slate-700 border-slate-200");
+
+        const memberRows = membersSorted.map(m => {
+            const c = Math.max(1, Number(m.connections) || 1);
+            const rowStyle = m.isCancelled ? "line-through opacity-45" : "";
+            const nameSafe = escapeHtmlSafe(m.name || "Unnamed");
+            const expSafe = escapeHtmlSafe(m.expirydate || "—");
+            return `
+                <div class="grid grid-cols-12 items-center gap-2 py-1 first:pt-0 last:pb-0 ${rowStyle}">
+                    <div class="col-span-6 text-xs font-medium text-slate-800 truncate" title="${nameSafe}">${nameSafe}</div>
+                    <div class="col-span-2 text-center">
+                        <span class="inline-block min-w-[1.5rem] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/70 font-bold text-[11px] tabular-nums">${c}</span>
+                    </div>
+                    <div class="col-span-4 text-right font-mono text-[11px] text-slate-500 tabular-nums">${expSafe}</div>
+                </div>
+            `;
+        }).join("");
+
+        const stripeClass = idx % 2 === 1 ? "bg-slate-100/85" : "bg-white";
+        const tr = document.createElement("tr");
+        tr.className = `${stripeClass} hover:bg-indigo-50/35 transition-colors align-middle`;
+        tr.innerHTML = `
+            <td class="py-3 pl-6 pr-3 font-mono text-xs font-bold text-slate-900 whitespace-nowrap align-top">
+                <span class="inline-block px-2 py-1 rounded-md bg-white border border-slate-300/90 text-slate-900 shadow-2xs">${escapeHtmlSafe(g.userid)}</span>
+            </td>
+            <td class="py-2.5 px-3 divide-y divide-slate-100">${memberRows}</td>
+            <td class="py-3 px-3 text-center whitespace-nowrap align-top">
+                <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border tabular-nums ${userBadgeClass}">${g.activeCount} / 3</span>
+            </td>
+            <td class="py-3 pl-3 pr-6 text-right whitespace-nowrap align-top">
+                <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border tabular-nums ${connBadgeClass}">${g.totalConn} / 5</span>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+
+    if (shownGroups === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="4" class="py-10 text-center text-xs text-slate-400">
+                    No matching UserID allocations found.
+                </td>
+            </tr>
+        `;
+    }
+
+    const summaryEl = document.getElementById("useridRefSummary");
+    if (summaryEl) {
+        summaryEl.textContent = `${shownGroups} UserID${shownGroups === 1 ? "" : "s"} · ${totalActiveUsers} active user${totalActiveUsers === 1 ? "" : "s"} · ${totalActiveConns} total connection${totalActiveConns === 1 ? "" : "s"}`;
+    }
+}
+</script>
+
+
+<script>
+function downloadDbBackup() {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    const defaultName = `subscribers_backup_${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.sql`;
+    const chosen = prompt("Enter backup filename:", defaultName);
+    if (chosen === null) return; // User clicked Cancel
+    const trimmed = chosen.trim() || defaultName;
+    window.location.href = "/backup-db?filename=" + encodeURIComponent(trimmed);
+}
+</script>
+
+
+<script>
+function applyServiceBadge(prefix, info) {
+    const dot = document.getElementById(prefix + "StatusDot");
+    const txt = document.getElementById(prefix + "StatusText");
+    const box = document.getElementById(prefix + "StatusBox");
+    if (!dot || !txt || !box || !info) return;
+
+    box.title = info.detail || info.label || "";
+    txt.textContent = info.label || "Unknown";
+
+    if (info.state === "ok") {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-500";
+        txt.className = "font-medium text-emerald-700";
+    } else if (info.state === "warn") {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-amber-500";
+        txt.className = "font-medium text-amber-700";
+    } else {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-rose-500";
+        txt.className = "font-medium text-rose-700";
+    }
+}
+
+function refreshSystemStatus() {
+    ["xui", "webplayer"].forEach(p => {
+        const dot = document.getElementById(p + "StatusDot");
+        const txt = document.getElementById(p + "StatusText");
+        if (dot) dot.className = "w-2.5 h-2.5 rounded-full bg-slate-300 animate-pulse";
+        if (txt) {
+            txt.className = "text-slate-500";
+            txt.textContent = "Checking...";
+        }
+    });
+
+    fetch("/system-status")
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) return;
+            applyServiceBadge("xui", data.xui);
+            applyServiceBadge("webplayer", data.webplayer);
+            const ts = document.getElementById("statusCheckedAt");
+            if (ts && data.checked_at) ts.textContent = "Checked " + data.checked_at;
+        })
+        .catch(() => {
+            applyServiceBadge("xui", { state: "down", label: "Check failed" });
+            applyServiceBadge("webplayer", { state: "down", label: "Check failed" });
+        });
+}
+
+document.addEventListener("DOMContentLoaded", refreshSystemStatus);
+</script>
+
+
+<!-- Floating Bottom-Right Telegram Chat Drawer -->
+<div id="tgDockPanel" class="fixed bottom-4 right-4 z-40 w-[370px] max-w-[calc(100vw-2rem)] bg-white border border-slate-300 rounded-xl shadow-2xl overflow-hidden transition-all">
+    <!-- Header Bar (Click to Expand / Collapse) -->
+    <div onclick="toggleTgDrawer()" class="bg-sky-700 hover:bg-sky-800 text-white px-3.5 py-2.5 flex items-center justify-between cursor-pointer select-none">
+        <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-300" id="tgLiveDot"></span>
+            <span class="font-semibold text-xs tracking-wide">Telegram Chat</span>
+            <span id="tgUnreadBadge" class="hidden px-1.5 py-0.2 bg-amber-400 text-slate-900 font-bold text-[11px] rounded-full">0</span>
+        </div>
+        <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+            <button type="button" onclick="fetchTelegramMessages(true)" title="Check for new messages now"
+                    class="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium cursor-pointer">
+                Refresh
+            </button>
+            <button type="button" onclick="toggleTgSettings()" title="Bot Token Settings"
+                    class="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium cursor-pointer">
+                Setup
+            </button>
+            <button type="button" onclick="toggleTgDrawer()" id="tgToggleChevron"
+                    class="px-1.5 py-0.5 text-sky-100 hover:text-white text-xs font-bold cursor-pointer">
+                &#9650;
+            </button>
+        </div>
+    </div>
+
+    <!-- Collapsible Body -->
+    <div id="tgDrawerBody" class="hidden flex-col max-h-[340px]">
+        <!-- Inline Settings Drawer -->
+        <div id="tgSettingsBox" class="hidden bg-slate-50 border-b border-slate-200 p-3 space-y-2 text-xs">
+            <div class="font-semibold text-slate-700">Telegram Account Monitor</div>
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">API ID</label>
+                    <input type="text" id="tgApiIdInput" placeholder="35559518"
+                           class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">API Hash</label>
+                    <input type="password" id="tgApiHashInput" placeholder="Saved — leave blank to keep"
+                           class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+            </div>
+            <div>
+                <label class="block text-[11px] text-slate-500 mb-0.5">Target Chat ID</label>
+                <input type="text" id="tgChatIdInput" placeholder="-1001998504661"
+                       class="w-full border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div class="flex items-center justify-between pt-1">
+                <span id="tgSettingsStatus" class="text-[11px] text-slate-500"></span>
+                <button type="button" onclick="saveTelegramSettings()"
+                        class="px-3 py-1 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-md text-xs cursor-pointer">
+                    Save Settings
+                </button>
+            </div>
+        </div>
+
+        <!-- Warning Banner -->
+        <div id="tgWarningBanner" class="hidden bg-amber-50 border-b border-amber-200 px-3 py-1.5 text-[11px] text-amber-800"></div>
+
+        <!-- Message List -->
+        <div id="tgMessagesList" class="overflow-y-auto divide-y divide-slate-100 max-h-[250px] p-2 space-y-1.5 bg-slate-50/50">
+            <div class="py-6 text-center text-xs text-slate-400">Loading Telegram messages...</div>
+        </div>
+
+        <!-- Footer -->
+        <div class="px-3 py-1.5 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+            <span id="tgFooterStatus">Auto-checks every 30s</span>
+            <button type="button" onclick="markAllTgRead()" class="text-sky-700 hover:underline font-medium cursor-pointer">Mark read</button>
+        </div>
+    </div>
+</div>
+
+<script>
+let tgDrawerOpen = localStorage.getItem("iptv_tg_open") === "1";
+let tgLatestSeenId = parseInt(localStorage.getItem("iptv_tg_seen_id") || "0", 10);
+let tgCurrentLatestId = 0;
+
+function applyTgDrawerState() {
+    const body = document.getElementById("tgDrawerBody");
+    const chev = document.getElementById("tgToggleChevron");
+    if (!body || !chev) return;
+    if (tgDrawerOpen) {
+        body.classList.remove("hidden");
+        body.classList.add("flex");
+        chev.innerHTML = "&#9660;";
+        if (tgCurrentLatestId > tgLatestSeenId) {
+            tgLatestSeenId = tgCurrentLatestId;
+            localStorage.setItem("iptv_tg_seen_id", String(tgLatestSeenId));
+            updateTgUnreadBadge(0);
+        }
+    } else {
+        body.classList.add("hidden");
+        body.classList.remove("flex");
+        chev.innerHTML = "&#9650;";
+    }
+}
+
+function toggleTgDrawer() {
+    tgDrawerOpen = !tgDrawerOpen;
+    localStorage.setItem("iptv_tg_open", tgDrawerOpen ? "1" : "0");
+    applyTgDrawerState();
+}
+
+function toggleTgSettings() {
+    if (!tgDrawerOpen) {
+        tgDrawerOpen = true;
+        localStorage.setItem("iptv_tg_open", "1");
+        applyTgDrawerState();
+    }
+    const box = document.getElementById("tgSettingsBox");
+    if (!box) return;
+    const willShow = box.classList.contains("hidden");
+    box.classList.toggle("hidden");
+    if (willShow) {
+        fetch("/telegram/settings")
+            .then(r => r.json())
+            .then(d => {
+                document.getElementById("tgApiIdInput").value = d.api_id || "35559518";
+                document.getElementById("tgChatIdInput").value = d.chat_id || "-1001998504661";
+                const hashInput = document.getElementById("tgApiHashInput");
+                if (hashInput) {
+                    hashInput.placeholder = d.masked_hash
+                        ? ("Saved (" + d.masked_hash + ") — leave blank to keep")
+                        : "API Hash";
+                }
+                document.getElementById("tgSettingsStatus").textContent = d.session_ready
+                    ? "Session active"
+                    : "Terminal login needed";
+            });
+    }
+}
+
+function saveTelegramSettings() {
+    const apiId = document.getElementById("tgApiIdInput").value.trim();
+    const apiHash = document.getElementById("tgApiHashInput").value.trim();
+    const chatId = document.getElementById("tgChatIdInput").value.trim();
+    const statusEl = document.getElementById("tgSettingsStatus");
+    statusEl.textContent = "Saving...";
+
+    fetch("/telegram/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_id: apiId, api_hash: apiHash, chat_id: chatId })
+    })
+    .then(r => r.json())
+    .then(d => {
+        if (d.ok) {
+            statusEl.textContent = "Saved!";
+            document.getElementById("tgApiHashInput").value = "";
+            setTimeout(() => {
+                document.getElementById("tgSettingsBox").classList.add("hidden");
+                fetchTelegramMessages(true);
+            }, 600);
+        } else {
+            statusEl.textContent = d.error || "Save failed";
+        }
+    });
+}
+
+function updateTgUnreadBadge(count) {
+    const badge = document.getElementById("tgUnreadBadge");
+    if (!badge) return;
+    if (count > 0) {
+        badge.textContent = count > 99 ? "99+" : String(count);
+        badge.classList.remove("hidden");
+    } else {
+        badge.classList.add("hidden");
+    }
+}
+
+function markAllTgRead() {
+    if (tgCurrentLatestId > 0) {
+        tgLatestSeenId = tgCurrentLatestId;
+        localStorage.setItem("iptv_tg_seen_id", String(tgLatestSeenId));
+    }
+    updateTgUnreadBadge(0);
+}
+
+function escapeHtml(str) {
+    return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function fetchTelegramMessages(manual) {
+    const footer = document.getElementById("tgFooterStatus");
+    if (manual && footer) footer.textContent = "Checking Telegram...";
+
+    fetch("/telegram/messages")
+        .then(r => r.json())
+        .then(data => {
+            const listEl = document.getElementById("tgMessagesList");
+            const warnEl = document.getElementById("tgWarningBanner");
+            const dotEl = document.getElementById("tgLiveDot");
+
+            if (!data.configured) {
+                dotEl.className = "w-2 h-2 rounded-full bg-amber-300";
+                listEl.innerHTML = `<div class="p-4 text-center text-xs text-slate-600 space-y-2">
+                    <p>Authorize your Telegram session once in Terminal to stream Hive Support messages.</p>
+                    <button type="button" onclick="toggleTgSettings()" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-md text-xs cursor-pointer">
+                        Check Settings
+                    </button>
+                </div>`;
+                if (footer) footer.textContent = "Setup required";
+                return;
+            }
+
+            if (data.warning) {
+                warnEl.textContent = data.warning;
+                warnEl.classList.remove("hidden");
+                dotEl.className = "w-2 h-2 rounded-full bg-amber-300";
+            } else {
+                warnEl.classList.add("hidden");
+                dotEl.className = "w-2 h-2 rounded-full bg-emerald-300";
+            }
+
+            const msgs = data.messages || [];
+            tgCurrentLatestId = data.latest_id || 0;
+
+            if (tgDrawerOpen && tgCurrentLatestId > tgLatestSeenId) {
+                tgLatestSeenId = tgCurrentLatestId;
+                localStorage.setItem("iptv_tg_seen_id", String(tgLatestSeenId));
+                updateTgUnreadBadge(0);
+            } else {
+                const unread = msgs.filter(m => m.id > tgLatestSeenId).length;
+                updateTgUnreadBadge(unread);
+            }
+
+            if (msgs.length === 0) {
+                listEl.innerHTML = `<div class="py-6 text-center text-xs text-slate-400">No messages received yet. Make sure your bot is added to the chat and Group Privacy is turned OFF in @BotFather.</div>`;
+            } else {
+                listEl.innerHTML = msgs.map(m => `
+                    <div class="bg-white border border-slate-200 rounded-lg p-2.5 shadow-2xs">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span class="font-semibold text-xs text-slate-900 truncate">${escapeHtml(m.sender_name)}</span>
+                            <span class="text-[10px] text-slate-400 whitespace-nowrap">${escapeHtml(m.time_label)}</span>
+                        </div>
+                        <div class="text-xs text-slate-700 whitespace-pre-wrap break-words leading-snug">${escapeHtml(m.text)}</div>
+                        <div class="mt-1 text-[10px] text-slate-400 font-mono truncate">${escapeHtml(m.chat_title)} (${escapeHtml(m.chat_id)})</div>
+                    </div>
+                `).join("");
+            }
+
+            if (footer && data.checked_at) {
+                footer.textContent = "Updated " + data.checked_at;
+            }
+        })
+        .catch(() => {
+            if (footer) footer.textContent = "Poll error";
+        });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    applyTgDrawerState();
+    fetchTelegramMessages(false);
+    setInterval(() => fetchTelegramMessages(false), 30000);
+});
+</script>
+
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const badge = document.getElementById("xuiBtnCreditsBadge");
+    if (!badge) return;
+    fetch("/xui/credits")
+        .then(r => r.json())
+        .then(d => {
+            if (d && d.enabled && d.credits !== null && d.credits !== undefined && d.credits !== "") {
+                badge.textContent = d.credits + " cr";
+            }
+        })
+        .catch(() => {});
+});
+</script>
+
+
+<!-- Subscriber Welcome / Onboarding Email Modal -->
+<div id="welcomeEmailModal" class="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px] hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+        <div class="flex items-center justify-between px-6 py-4 bg-slate-50 border-b border-slate-200">
+            <div>
+                <h3 class="text-base font-bold text-slate-900">Subscriber Welcome &amp; Setup Email</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Generates credentials, app downloader instructions, and optional PayPal auto-pay link</p>
+            </div>
+            <button type="button" onclick="closeWelcomeModal()" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+        </div>
+
+        <div class="p-6 overflow-y-auto space-y-4 flex-1">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">To Email</label>
+                    <input type="text" id="welcomeTo" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm text-slate-800" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">PayPal Pre-Auth Link</label>
+                    <select id="welcomePaypalPlan" onchange="rebuildWelcomeBody()" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm text-slate-800 bg-white">
+                        <option value="auto_monthly">Auto (Monthly Plan)</option>
+                        <option value="auto_annual">Auto (Annual Plan)</option>
+                        <option value="none">Do Not Include PayPal Link</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Password Override</label>
+                    <input type="text" id="welcomePasswordInput" oninput="rebuildWelcomeBody()"
+                           value="{{ onboarding_config.default_password if onboarding_config is defined else '' }}"
+                           placeholder="Default password"
+                           class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm text-slate-800" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Subject</label>
+                <input type="text" id="welcomeSubject" oninput="updateWelcomeMailto()"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm text-slate-800" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <label class="block text-xs font-semibold text-slate-500 uppercase">Email Body</label>
+                    <button type="button" onclick="copyWelcomeBody(this)"
+                            class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+                        Copy Body
+                    </button>
+                </div>
+                <textarea id="welcomeBody" rows="12" oninput="updateWelcomeMailto()"
+                          class="w-full border border-slate-300 rounded-lg p-3 text-xs font-mono text-slate-800 leading-relaxed" autocomplete="off" data-lpignore="true" data-1p-ignore></textarea>
+            </div>
+
+            <!-- Collapsible Default Template Settings -->
+            <details class="border border-slate-200 rounded-xl bg-slate-50/70 p-3">
+                <summary class="text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                    Configure Default Credentials, Portal URL &amp; PayPal Plans (Saved in DB)
+                </summary>
+                <form method="POST" action="/onboarding-settings" class="mt-3 space-y-3" autocomplete="off">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Portal / Server URL</label>
+                            <input type="text" name="onboarding_portal_url"
+                                   value="{{ onboarding_config.portal_url if onboarding_config is defined else '' }}"
+                                   placeholder="http://your-portal-url:8080"
+                                   class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Default Password</label>
+                            <input type="text" name="onboarding_default_password"
+                                   value="{{ onboarding_config.default_password if onboarding_config is defined else '' }}"
+                                   placeholder="Default account password"
+                                   class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">App Setup Instructions</label>
+                        <textarea name="onboarding_setup_instructions" rows="5"
+                                  class="w-full border border-slate-300 rounded-lg p-2 text-xs font-mono bg-white" autocomplete="off" data-lpignore="true" data-1p-ignore>{{ onboarding_config.setup_instructions if onboarding_config is defined else '' }}</textarea>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Monthly (1 Conn) PayPal URL</label>
+                            <input type="text" name="paypal_monthly_1"
+                                   value="{{ onboarding_config.paypal_monthly_1 if onboarding_config is defined else '' }}"
+                                   class="w-full border border-slate-300 rounded-lg px-2.5 py-1 text-xs bg-white" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Monthly (Multi Conn) PayPal URL</label>
+                            <input type="text" name="paypal_monthly_multi"
+                                   value="{{ onboarding_config.paypal_monthly_multi if onboarding_config is defined else '' }}"
+                                   class="w-full border border-slate-300 rounded-lg px-2.5 py-1 text-xs bg-white" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Annual (1 Conn) PayPal URL</label>
+                            <input type="text" name="paypal_annual_1"
+                                   value="{{ onboarding_config.paypal_annual_1 if onboarding_config is defined else '' }}"
+                                   class="w-full border border-slate-300 rounded-lg px-2.5 py-1 text-xs bg-white" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Annual (Multi Conn) PayPal URL</label>
+                            <input type="text" name="paypal_annual_multi"
+                                   value="{{ onboarding_config.paypal_annual_multi if onboarding_config is defined else '' }}"
+                                   class="w-full border border-slate-300 rounded-lg px-2.5 py-1 text-xs bg-white" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                        </div>
+                    </div>
+                    <div class="flex justify-end">
+                        <button type="submit" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg">
+                            Save Defaults
+                        </button>
+                    </div>
+                </form>
+            </details>
+        </div>
+
+        <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+            <button type="button" onclick="closeWelcomeModal()"
+                    class="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold rounded-lg">
+                Close
+            </button>
+            <a id="welcomeGmailLink" onclick="logClientEvent('Email', 'Opened Welcome Email (Gmail)', activeWelcomeSub.userid + ' -> ' + document.getElementById('welcomeTo').value)" href="#" target="_blank" rel="noopener noreferrer"
+               class="px-4 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg">
+                Open in Gmail
+            </a>
+        </div>
+    </div>
+</div>
+
+<script id="onboarding-config-data" type="application/json">
+{{ (onboarding_config if onboarding_config is defined else {}) | tojson }}
+</script>
+
+<script>
+let activeWelcomeSub = { firstname: "", userid: "", expirydate: "", connections: 1 };
+
+function getOnboardingCfg() {
+    try {
+        return JSON.parse(document.getElementById("onboarding-config-data").textContent || "{}");
+    } catch (e) {
+        return {};
+    }
+}
+
+function openWelcomeModal(btn) {
+    activeWelcomeSub = {
+        firstname: btn.dataset.firstname || "there",
+        userid: btn.dataset.userid || "",
+        expirydate: btn.dataset.expirydate || "",
+        connections: Math.max(1, parseInt(btn.dataset.connections || "1", 10) || 1)
+    };
+    document.getElementById("welcomeTo").value = btn.dataset.email || "";
+    document.getElementById("welcomeSubject").value = "Welcome! Your Account Details & Setup Guide (" + activeWelcomeSub.userid + ")";
+    rebuildWelcomeBody();
+
+    const modal = document.getElementById("welcomeEmailModal");
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+}
+
+function closeWelcomeModal() {
+    const modal = document.getElementById("welcomeEmailModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function rebuildWelcomeBody() {
+    const cfg = getOnboardingCfg();
+    const pw = (document.getElementById("welcomePasswordInput").value || cfg.default_password || "[Your Password]").trim();
+    const portal = (cfg.portal_url || "").trim();
+    const planMode = document.getElementById("welcomePaypalPlan").value;
+    const isMulti = activeWelcomeSub.connections > 1;
+
+    let paypalUrl = "";
+    if (planMode === "auto_monthly") {
+        paypalUrl = isMulti ? cfg.paypal_monthly_multi : cfg.paypal_monthly_1;
+    } else if (planMode === "auto_annual") {
+        paypalUrl = isMulti ? cfg.paypal_annual_multi : cfg.paypal_annual_1;
+    }
+
+    const lines = [
+        "Hi " + activeWelcomeSub.firstname + ",",
+        "",
+        "Welcome! Here are your account credentials and setup instructions:",
+        "",
+        "Username: " + activeWelcomeSub.userid,
+        "Password: " + pw,
+    ];
+    if (portal) {
+        lines.push("Server / Portal URL: " + portal);
+    }
+    lines.push("Connections: " + activeWelcomeSub.connections);
+    if (activeWelcomeSub.expirydate) {
+        lines.push("Current Expiry: " + activeWelcomeSub.expirydate);
+    }
+    if (cfg.setup_instructions) {
+        lines.push("", cfg.setup_instructions);
+    }
+    if (paypalUrl) {
+        lines.push(
+            "",
+            "Optional Auto-Pay Setup (PayPal Pre-Authorized Subscription):",
+            paypalUrl
+        );
+    }
+    lines.push("", "Let me know if you need any help getting set up!");
+
+    document.getElementById("welcomeBody").value = lines.join("\n");
+    updateWelcomeMailto();
+}
+
+function updateWelcomeMailto() {
+    const to = encodeURIComponent(document.getElementById("welcomeTo").value || "");
+    const subj = encodeURIComponent(document.getElementById("welcomeSubject").value || "");
+    const body = encodeURIComponent(document.getElementById("welcomeBody").value || "");
+    const mailtoEl = document.getElementById("welcomeMailtoLink"); if (mailtoEl) { mailtoEl.href = `mailto:${to}?subject=${subj}&body=${body}`; }
+    const gmailEl = document.getElementById("welcomeGmailLink");
+    if (gmailEl) {
+        gmailEl.href = `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${subj}&body=${body}`;
+    }
+}
+
+function copyWelcomeBody(btn) {
+    navigator.clipboard.writeText(document.getElementById("welcomeBody").value).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1500);
+    });
+}
+</script>
+
+
+<!-- Activity / Event Log Modal -->
+<div id="activityLogModal" class="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px] hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+        <div class="flex items-center justify-between px-6 py-4 bg-slate-50 border-b border-slate-200">
+            <div>
+                <h3 class="text-base font-bold text-slate-900">Activity &amp; Event Log</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Recent subscriber changes, emails opened, logins, and system events (last 250)</p>
+            </div>
+            <button type="button" onclick="closeActivityLogModal()" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+        </div>
+
+        <div class="px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5" id="activityFilterPills">
+                <button type="button" onclick="setActivityCategory('ALL')" data-cat="ALL"
+                        class="act-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-white">All</button>
+                <button type="button" onclick="setActivityCategory('Subscriber')" data-cat="Subscriber"
+                        class="act-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Subscriber</button>
+                <button type="button" onclick="setActivityCategory('Email')" data-cat="Email"
+                        class="act-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Email</button>
+                <button type="button" onclick="setActivityCategory('System / Auth')" data-cat="System / Auth"
+                        class="act-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">System / Auth</button>
+            </div>
+            <div class="flex items-center gap-2">
+                <input type="text" id="activitySearchInput" oninput="renderActivityLogs()"
+                       placeholder="Filter events..."
+                       class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-800 w-44" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                <button type="button" onclick="loadActivityLogs()"
+                        class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">
+                    Refresh
+                </button>
+                <button type="button" onclick="clearActivityLogs()"
+                        class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg">
+                    Clear
+                </button>
+            </div>
+        </div>
+
+        <div class="overflow-y-auto flex-1">
+            <table class="w-full text-left border-collapse text-xs">
+                <thead class="bg-slate-50 text-slate-500 uppercase text-[11px] sticky top-0 border-b border-slate-200">
+                    <tr>
+                        <th class="py-2.5 px-4">Timestamp</th>
+                        <th class="py-2.5 px-3">Category</th>
+                        <th class="py-2.5 px-3">Action</th>
+                        <th class="py-2.5 px-4">Details</th>
+                        <th class="py-2.5 px-3">User / IP</th>
+                    </tr>
+                </thead>
+                <tbody id="activityLogTbody" class="divide-y divide-slate-100 text-slate-700">
+                    <tr><td colspan="5" class="py-8 text-center text-slate-400">Loading events...</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end">
+            <button type="button" onclick="closeActivityLogModal()"
+                    class="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold rounded-lg">
+                Close
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+let cachedActivityEvents = [];
+let selectedActivityCategory = "ALL";
+
+function logClientEvent(category, action, details) {
+    const payload = JSON.stringify({ category, action, details });
+    if (navigator.sendBeacon) {
+        const blob = new Blob([payload], { type: "application/json" });
+        if (navigator.sendBeacon("/events/log", blob)) return;
+    }
+    fetch("/events/log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body: payload
+    }).catch(() => {});
+}
+
+function openActivityLogModal() {
+    const modal = document.getElementById("activityLogModal");
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    loadActivityLogs();
+}
+
+function closeActivityLogModal() {
+    const modal = document.getElementById("activityLogModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function setActivityCategory(cat) {
+    selectedActivityCategory = cat;
+    document.querySelectorAll(".act-pill").forEach(btn => {
+        if (btn.dataset.cat === cat) {
+            btn.className = "act-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-white";
+        } else {
+            btn.className = "act-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200";
+        }
+    });
+    renderActivityLogs();
+}
+
+function loadActivityLogs() {
+    const tbody = document.getElementById("activityLogTbody");
+    tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">Loading events...</td></tr>';
+    fetch("/events")
+        .then(r => r.json())
+        .then(data => {
+            cachedActivityEvents = data.events || [];
+            renderActivityLogs();
+        })
+        .catch(() => {
+            tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-rose-500">Failed to load activity log.</td></tr>';
+        });
+}
+
+function renderActivityLogs() {
+    const tbody = document.getElementById("activityLogTbody");
+    const q = (document.getElementById("activitySearchInput").value || "").toLowerCase().trim();
+    const filtered = cachedActivityEvents.filter(ev => {
+        if (selectedActivityCategory !== "ALL" && ev.category !== selectedActivityCategory) return false;
+        if (!q) return true;
+        return [ev.created_at, ev.category, ev.action, ev.details, ev.actor, ev.ip_addr]
+            .some(v => String(v || "").toLowerCase().includes(q));
+    });
+
+    if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">No matching events recorded yet.</td></tr>';
+        return;
+    }
+
+    const badgeColors = {
+        "Subscriber": "bg-blue-50 text-blue-700 border-blue-200",
+        "Email": "bg-emerald-50 text-emerald-700 border-emerald-200",
+        "System / Auth": "bg-amber-50 text-amber-800 border-amber-200"
+    };
+
+    tbody.innerHTML = filtered.map(ev => {
+        const cls = badgeColors[ev.category] || "bg-slate-100 text-slate-700 border-slate-200";
+        const esc = s => String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+        return `<tr class="hover:bg-slate-50">
+            <td class="py-2 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">${esc(ev.created_at)}</td>
+            <td class="py-2 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded border text-[11px] font-semibold ${cls}">${esc(ev.category)}</span></td>
+            <td class="py-2 px-3 font-semibold text-slate-800 whitespace-nowrap">${esc(ev.action)}</td>
+            <td class="py-2 px-4 text-slate-600">${esc(ev.details)}</td>
+            <td class="py-2 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">${esc(ev.actor)}${ev.ip_addr ? " (" + esc(ev.ip_addr) + ")" : ""}</td>
+        </tr>`;
+    }).join("");
+}
+
+function clearActivityLogs() {
+    if (!confirm("Clear all recorded activity log entries?")) return;
+    fetch("/events/clear", { method: "POST" })
+        .then(() => loadActivityLogs());
+}
+</script>
+
+</body>
+</html>
