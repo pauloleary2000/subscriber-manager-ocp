@@ -2670,29 +2670,60 @@ function closeRestoreDbModal() {
 }
 
 function submitRestoreDb(event) {
+    event.preventDefault();
     const confirm = document.getElementById("restoreDbConfirm");
     const fileInput = document.getElementById("restoreDbFile");
+    const form = document.getElementById("restoreDbForm");
     if (!fileInput || !fileInput.files || !fileInput.files.length) {
-        event.preventDefault();
         alert("Choose a .sql backup file first.");
         return false;
     }
     const name = fileInput.files[0].name || "";
     if (!name.toLowerCase().endsWith(".sql")) {
-        event.preventDefault();
         alert("File must end with .sql");
         return false;
     }
     if (!confirm || !confirm.checked) {
-        event.preventDefault();
         alert("Check the confirmation box to proceed with restore.");
         return false;
     }
     if (!window.confirm("This will REPLACE the current subscribers table with the backup.\n\nContinue?")) {
-        event.preventDefault();
         return false;
     }
-    return true;
+    // Use fetch POST on the current origin so OpenShift HTTP→HTTPS redirects
+    // cannot convert this into a GET (which produced 405 Method Not Allowed).
+    const submitBtn = form ? form.querySelector("button[type=submit]") : null;
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Restoring…";
+    }
+    const body = new FormData(form);
+    fetch("/restore-db", {
+        method: "POST",
+        body,
+        credentials: "same-origin",
+        redirect: "follow",
+    }).then((resp) => {
+        if (resp.redirected || resp.ok) {
+            window.location.href = resp.url || "/";
+            return;
+        }
+        if (resp.status === 405) {
+            alert("Restore failed: Method Not Allowed. Open the app with https:// and try again.");
+            return;
+        }
+        return resp.text().then(() => {
+            window.location.href = "/";
+        });
+    }).catch((err) => {
+        alert("Restore request failed: " + err);
+    }).finally(() => {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Restore Now";
+        }
+    });
+    return false;
 }
 </script>
 

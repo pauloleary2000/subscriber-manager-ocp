@@ -43,13 +43,23 @@ def healthz():
 
 '''
     code = code.replace(anchor, healthz_route + anchor, 1)
-    with open("app.py", "w") as f:
-        f.write(code)
     print("Injected /healthz probe endpoint into synced app.py")
 else:
     print("/healthz already present in app.py")
 
-# Keep the MariaDB ConfigMap init.sql aligned with the synced bootstrap file.
+old = 'if request.endpoint in ("login", "static"):'
+new = 'if request.endpoint in ("login", "static", "healthz"):'
+if old in code:
+    code = code.replace(old, new, 1)
+    print("Exempted healthz from require_login")
+elif '"healthz"' in code.split("def require_login", 1)[-1].split("def ", 1)[0]:
+    print("healthz already exempt in require_login")
+else:
+    raise SystemExit("Could not patch require_login for healthz exemption")
+
+with open("app.py", "w") as f:
+    f.write(code)
+
 init = Path("init.sql").read_text().rstrip() + "\n"
 indented = "".join("    " + (line if line.strip() else "") + "\n" for line in init.splitlines())
 path = Path("manifests/mariadb.yaml")

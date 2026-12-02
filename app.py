@@ -150,7 +150,7 @@ def forbid_staff_response():
 
 @app.before_request
 def require_login():
-    if request.endpoint in ("login", "static"):
+    if request.endpoint in ("login", "static", "healthz"):
         return None
     if not admin_auth_configured():
         if request.endpoint != "login":
@@ -1483,8 +1483,14 @@ def backup_database():
         conn.close()
 
 
-@app.route("/restore-db", methods=["POST"])
+@app.route("/restore-db", methods=["GET", "POST"])
 def restore_database():
+    # GET usually means an HTTP→HTTPS route redirect turned a form POST into a GET
+    # (OpenShift insecureEdgeTerminationPolicy=Redirect). Send the user back to the UI.
+    if request.method == "GET":
+        flash("Restore must be submitted from the Restore DB dialog (POST). If you used http://, switch to https:// and try again.", "warning")
+        return redirect(url_for("index"))
+
     """
     Restore the subscribers table from an uploaded .sql backup produced by /backup-db.
     Destructive: replaces the current subscribers table. Admin only.
@@ -2008,6 +2014,7 @@ def telegram_messages():
 
 @app.route("/healthz", methods=["GET"])
 def healthz():
+    """Unauthenticated liveness/readiness probe for container platforms."""
     conn = None
     try:
         conn = get_db_connection()
