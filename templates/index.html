@@ -2818,7 +2818,7 @@ document.addEventListener("DOMContentLoaded", refreshSystemStatus);
             <div class="grid grid-cols-2 gap-2">
                 <div>
                     <label class="block text-[11px] text-slate-500 mb-0.5">API ID</label>
-                    <input type="text" id="tgApiIdInput" placeholder="35559518"
+                    <input type="text" id="tgApiIdInput" placeholder="API ID from my.telegram.org"
                            class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
                 </div>
                 <div>
@@ -2829,7 +2829,7 @@ document.addEventListener("DOMContentLoaded", refreshSystemStatus);
             </div>
             <div>
                 <label class="block text-[11px] text-slate-500 mb-0.5">Target Chat ID</label>
-                <input type="text" id="tgChatIdInput" placeholder="-1001998504661"
+                <input type="text" id="tgChatIdInput" placeholder="Target chat / channel id"
                        class="w-full border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
             </div>
             <div class="flex items-center justify-between pt-1">
@@ -2903,8 +2903,8 @@ function toggleTgSettings() {
         fetch("/telegram/settings")
             .then(r => r.json())
             .then(d => {
-                document.getElementById("tgApiIdInput").value = d.api_id || "35559518";
-                document.getElementById("tgChatIdInput").value = d.chat_id || "-1001998504661";
+                document.getElementById("tgApiIdInput").value = d.api_id || "";
+                document.getElementById("tgChatIdInput").value = d.chat_id || "";
                 const hashInput = document.getElementById("tgApiHashInput");
                 if (hashInput) {
                     hashInput.placeholder = d.masked_hash

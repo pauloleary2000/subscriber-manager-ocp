@@ -1791,7 +1791,7 @@ TG_SESSION_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tg_s
 
 
 def _parse_target_chat(raw_chat_id):
-    s = str(raw_chat_id or "-1001998504661").strip()
+    s = str(raw_chat_id or "").strip()
     if s.lstrip("-").isdigit():
         return int(s)
     return s
@@ -1814,23 +1814,21 @@ def telegram_settings():
             if api_id:
                 set_setting(conn, "telegram_api_id", api_id)
             else:
-                api_id = get_setting(conn, "telegram_api_id", os.getenv("TELEGRAM_API_ID", "35559518"))
+                api_id = get_setting(conn, "telegram_api_id", os.getenv("TELEGRAM_API_ID", ""))
 
             if api_hash:
                 set_setting(conn, "telegram_api_hash", api_hash)
             else:
-                api_hash = get_setting(conn, "telegram_api_hash", os.getenv("TELEGRAM_API_HASH", "5fb131947616412fdb86ed69863c8ecf"))
+                api_hash = get_setting(conn, "telegram_api_hash", os.getenv("TELEGRAM_API_HASH", ""))
 
             if chat_id:
                 set_setting(conn, "telegram_chat_id", chat_id)
-            elif not get_setting(conn, "telegram_chat_id", ""):
-                set_setting(conn, "telegram_chat_id", "-1001998504661")
 
             return jsonify({"ok": True, "configured": bool(api_id and api_hash)})
 
-        api_id = get_setting(conn, "telegram_api_id", os.getenv("TELEGRAM_API_ID", "35559518"))
-        api_hash = get_setting(conn, "telegram_api_hash", os.getenv("TELEGRAM_API_HASH", "5fb131947616412fdb86ed69863c8ecf"))
-        chat_id = get_setting(conn, "telegram_chat_id", os.getenv("TELEGRAM_CHAT_ID", "-1001998504661"))
+        api_id = get_setting(conn, "telegram_api_id", os.getenv("TELEGRAM_API_ID", ""))
+        api_hash = get_setting(conn, "telegram_api_hash", os.getenv("TELEGRAM_API_HASH", ""))
+        chat_id = get_setting(conn, "telegram_chat_id", os.getenv("TELEGRAM_CHAT_ID", ""))
         session_exists = os.path.exists(TG_SESSION_PATH + ".session")
         masked = (api_hash[:6] + "..." + api_hash[-4:]) if len(api_hash) > 10 else ("Saved" if api_hash else "")
         return jsonify({
@@ -1852,9 +1850,9 @@ def telegram_messages():
 
     conn = get_db_connection()
     try:
-        api_id_str = get_setting(conn, "telegram_api_id", os.getenv("TELEGRAM_API_ID", "35559518")).strip()
-        api_hash = get_setting(conn, "telegram_api_hash", os.getenv("TELEGRAM_API_HASH", "5fb131947616412fdb86ed69863c8ecf")).strip()
-        target_chat_raw = get_setting(conn, "telegram_chat_id", os.getenv("TELEGRAM_CHAT_ID", "-1001998504661")).strip() or "-1001998504661"
+        api_id_str = get_setting(conn, "telegram_api_id", os.getenv("TELEGRAM_API_ID", "")).strip()
+        api_hash = get_setting(conn, "telegram_api_hash", os.getenv("TELEGRAM_API_HASH", "")).strip()
+        target_chat_raw = get_setting(conn, "telegram_chat_id", os.getenv("TELEGRAM_CHAT_ID", "")).strip()
         topic_filter = get_setting(conn, "telegram_topic_filter", "5, 6").strip()
     finally:
         conn.close()
