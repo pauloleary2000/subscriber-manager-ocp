@@ -9,6 +9,7 @@ line extensions with the XUI One reseller panel.
 
 import hmac
 from werkzeug.security import check_password_hash
+import json
 import os
 import re
 import calendar
@@ -50,34 +51,116 @@ app.config.update(
 ADMIN_USER = os.getenv("ADMIN_USER", "admin")
 ADMIN_PASSWORD_HASH = os.getenv("ADMIN_PASSWORD_HASH", "")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+STAFF_USER = os.getenv("STAFF_USER", "").strip()
+STAFF_PASSWORD_HASH = os.getenv("STAFF_PASSWORD_HASH", "")
+STAFF_PASSWORD = os.getenv("STAFF_PASSWORD", "")
+
+ROLE_ADMIN = "admin"
+ROLE_STAFF = "staff"
+
+# Role model:
+#   Staff  — customer records & outreach: view/search, add/edit, Find Next Slot,
+#            UserID Map, Notify Expiring, Welcome/Email, Telegram messages (read).
+#   Admin  — everything staff can do, plus XUI credits/sync/extend, announcements,
+#            delete, backup, activity log, system status, onboarding defaults,
+#            and Telegram credential settings.
+ADMIN_ONLY_ENDPOINTS = {
+    "update_xui_session",
+    "extend_subscriber",
+    "bulk_extend_subscribers",
+    "save_onboarding_settings",
+    "delete_subscriber",
+    "xui_credits",
+    "xui_expiring_week",
+    "xui_stale_accounts",
+    "xui_stale_mark_notified",
+    "xui_extend_week",
+    "backup_database",
+    "restore_database",
+    "get_events",
+    "clear_events",
+    "system_status",
+    "telegram_settings",
+}
+
+
+def _password_matches(password, password_hash, plain_password):
+    if password_hash:
+        return check_password_hash(password_hash, password or "")
+    if plain_password:
+        return hmac.compare_digest(password or "", plain_password)
+    return False
+
+
+def verify_login_credentials(username, password):
+    """Return role string on success, or None on failure."""
+    user = (username or "").strip()
+    if ADMIN_USER and hmac.compare_digest(user, ADMIN_USER):
+        if _password_matches(password, ADMIN_PASSWORD_HASH, ADMIN_PASSWORD):
+            return ROLE_ADMIN
+        return None
+    if STAFF_USER and hmac.compare_digest(user, STAFF_USER):
+        if _password_matches(password, STAFF_PASSWORD_HASH, STAFF_PASSWORD):
+            return ROLE_STAFF
+        return None
+    return None
 
 
 def is_authenticated():
-    return session.get("authenticated") is True and session.get("user") == ADMIN_USER
+    return (
+        session.get("authenticated") is True
+        and session.get("role") in (ROLE_ADMIN, ROLE_STAFF)
+        and bool(session.get("user"))
+    )
 
 
-def verify_admin_credentials(username, password):
-    if not hmac.compare_digest((username or "").strip(), ADMIN_USER):
-        return False
-    if ADMIN_PASSWORD_HASH:
-        return check_password_hash(ADMIN_PASSWORD_HASH, password or "")
-    if ADMIN_PASSWORD:
-        return hmac.compare_digest(password or "", ADMIN_PASSWORD)
-    return False
+def is_admin():
+    return is_authenticated() and session.get("role") == ROLE_ADMIN
+
+
+def admin_auth_configured():
+    return bool(ADMIN_PASSWORD_HASH or ADMIN_PASSWORD)
+
+
+@app.context_processor
+def inject_auth_context():
+    return {
+        "is_admin": is_admin(),
+        "is_staff": is_authenticated() and session.get("role") == ROLE_STAFF,
+        "current_user": session.get("user", ""),
+        "user_role": session.get("role", ""),
+    }
+
+
+def forbid_staff_response():
+    wants_json = (
+        request.path.startswith("/xui/")
+        or request.path.startswith("/telegram/")
+        or request.path.startswith("/events")
+        or request.path.startswith("/system-status")
+        or request.path.startswith("/backup-db")
+        or request.path.startswith("/restore-db")
+        or request.accept_mimetypes.best == "application/json"
+    )
+    if wants_json:
+        return jsonify({"error": "Forbidden — admin access required."}), 403
+    flash("You do not have permission for that action.", "warning")
+    return redirect(url_for("index"))
 
 
 @app.before_request
 def require_login():
     if request.endpoint in ("login", "static"):
         return None
-    if not ADMIN_PASSWORD_HASH and not ADMIN_PASSWORD:
-        # Fail closed if no admin password is configured
+    if not admin_auth_configured():
         if request.endpoint != "login":
             flash("ADMIN_PASSWORD_HASH is not configured in environment.", "warning")
             return redirect(url_for("login"))
     if not is_authenticated():
         next_target = request.full_path if request.query_string else request.path
         return redirect(url_for("login", next=next_target))
+    if request.endpoint in ADMIN_ONLY_ENDPOINTS and not is_admin():
+        return forbid_staff_response()
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -91,11 +174,18 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "")
         password = request.form.get("password", "")
-        if verify_admin_credentials(username, password):
+        role = verify_login_credentials(username, password)
+        if role:
             session.clear()
             session["authenticated"] = True
-            session["user"] = ADMIN_USER
-            log_event("System / Auth", "Login", "User '" + str(session.get("user", "")) + "' signed in", actor=session.get("user", ""))
+            session["user"] = username.strip()
+            session["role"] = role
+            log_event(
+                "System / Auth",
+                "Login",
+                f"User '{session.get('user', '')}' signed in (role: {role})",
+                actor=session.get("user", ""),
+            )
             session.permanent = request.form.get("remember_me") == "on"
             return redirect(next_url)
         flash("Invalid username or password.", "error")
@@ -108,6 +198,81 @@ def logout():
     session.clear()
     flash("You have been signed out.", "success")
     return redirect(url_for("login"))
+
+
+@app.route("/test-service", methods=["GET", "POST"])
+def test_service():
+    """
+    Open a small popup that auto-POSTs credentials to the webplayer login form,
+    then navigates to a configured live category/channel landing URL.
+    Available to both admin and staff.
+
+    Optional POST/form fields:
+      - username: override TEST_SERVICE_USER
+      - password: override TEST_SERVICE_PASSWORD (blank keeps env default)
+      - landing: optional landing URL override (same host only)
+    """
+    player_base = os.getenv("WEBPLAYER_URL", "https://iptvottawa.ca/webplayer").rstrip("/")
+    default_user = os.getenv("TEST_SERVICE_USER", "").strip()
+    default_password = os.getenv("TEST_SERVICE_PASSWORD", "")
+    payload = request.form if request.method == "POST" else request.args
+
+    username = (payload.get("username") or default_user).strip()
+    password = payload.get("password")
+    if password is None or str(password) == "":
+        password = default_password
+    else:
+        password = str(password)
+
+    default_landing = f"{player_base}/live?sort=number&category=88&filter=all"
+    landing_url = (
+        payload.get("landing")
+        or request.args.get("landing")
+        or os.getenv("TEST_SERVICE_LANDING_URL")
+        or default_landing
+    ).strip()
+
+    if not default_user or not default_password:
+        return (
+            "<!DOCTYPE html><html><body style='font-family:sans-serif;padding:2rem'>"
+            "<h3>Test Service not configured</h3>"
+            "<p>Set <code>TEST_SERVICE_USER</code> and <code>TEST_SERVICE_PASSWORD</code> in the environment.</p>"
+            "</body></html>"
+        ), 500
+    if not username or not password:
+        return (
+            "<!DOCTYPE html><html><body style='font-family:sans-serif;padding:2rem'>"
+            "<h3>Missing credentials</h3>"
+            "<p>Provide a username and password, or configure the Test Service defaults.</p>"
+            "</body></html>"
+        ), 400
+
+    # Only allow landing URLs on the configured webplayer host
+    try:
+        from urllib.parse import urlparse
+        player_host = urlparse(player_base).netloc or player_base
+        landing_host = urlparse(landing_url).netloc
+        if landing_host and landing_host != urlparse(player_base).netloc:
+            landing_url = default_landing
+    except Exception:
+        player_host = player_base
+        landing_url = default_landing
+
+    login_url = f"{player_base}/login.php"
+
+    log_event(
+        "System / Health",
+        "Opened Test Service",
+        f"Webplayer login test as '{username}' → {landing_url}",
+    )
+    return render_template(
+        "test_service.html",
+        login_url=login_url,
+        username=username,
+        password=password,
+        player_host=player_host,
+        landing_url=landing_url,
+    )
 
 
 def get_db_connection():
@@ -230,8 +395,8 @@ def log_event(category, action, details="", conn=None, actor=None):
             "INSERT INTO event_logs (category, action, actor, ip_addr, details) VALUES (%s, %s, %s, %s, %s)",
             (category[:32], action[:64], str(who)[:64], ip_addr, str(details or ""))
         )
-        # Retain latest 1000 events
-        cursor.execute("DELETE FROM event_logs WHERE id <= (SELECT COALESCE(MAX(id), 0) - 1000 FROM (SELECT id FROM event_logs) AS t)")
+        # Retain events for 1 year (365 days)
+        cursor.execute("DELETE FROM event_logs WHERE created_at < NOW() - INTERVAL 365 DAY")
         conn.commit()
         cursor.close()
     except Exception:
@@ -304,7 +469,10 @@ def index():
     conn = get_db_connection()
     xui_phpsessid = get_setting(conn, "xui_phpsessid", os.getenv("XUI_PHPSESSID", ""))
     xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
+    xui_require_expired = get_setting(conn, "xui_require_expired", "false") == "true"
     xui_credits = get_setting(conn, "xui_cached_credits", "")
+    xui_username = (os.getenv("XUI_USERNAME") or "").strip()
+    xui_password_configured = bool(os.getenv("XUI_PASSWORD") or "")
 
     cursor = conn.cursor(dictionary=True)
     if search:
@@ -421,6 +589,7 @@ def index():
         active_bcc_emails=active_bcc_emails,
         subscribers=filtered_subscribers,
         onboarding_config=load_onboarding_config_safe(),
+        test_service_user=os.getenv("TEST_SERVICE_USER", "").strip(),
         all_subscribers=all_subscribers,
         search=search,
         active_filter=active_filter,
@@ -434,36 +603,137 @@ def index():
         current_month_label=date.today().strftime("%B %Y"),
         xui_phpsessid=xui_phpsessid,
         xui_enabled=xui_enabled,
+        xui_require_expired=xui_require_expired,
         xui_credits=xui_credits,
+        xui_username=xui_username,
+        xui_password_configured=xui_password_configured,
     )
 
-@app.route("/xui-session", methods=["POST"])
-def update_xui_session():
-    phpsessid = request.form.get("phpsessid", "").strip()
-    # Allow user to paste either raw cookie value or full 'PHPSESSID=xyz' string
-    if "PHPSESSID=" in phpsessid:
-        phpsessid = phpsessid.split("PHPSESSID=", 1)[1].split(";", 1)[0].strip()
+def get_verified_xui_client(conn, phpsessid=None, allow_login_refresh=True):
+    """
+    Return an authenticated XUIClient.
 
-    enabled = "true" if request.form.get("xui_enabled") == "on" else "false"
-    action_type = request.form.get("action_type", "save")
+    If the saved PHPSESSID is missing/expired and XUI_USERNAME + XUI_PASSWORD
+    (or a one-shot override) are available, log in automatically, persist the
+    new cookie, and return a fresh client.
+    """
+    if phpsessid is None:
+        phpsessid = get_setting(conn, "xui_phpsessid", os.getenv("XUI_PHPSESSID", ""))
 
-    conn = get_db_connection()
-    set_setting(conn, "xui_phpsessid", phpsessid)
-    set_setting(conn, "xui_enabled", enabled)
-    conn.close()
-
-    if action_type == "test" or enabled == "true":
+    last_error = None
+    if phpsessid:
         try:
             client = XUIClient(phpsessid)
             client.verify_session()
-            flash("XUI session saved and verified — connected to iptvottawa.ca!", "success")
-        except Exception as e:
-            flash(f"XUI Session Saved, but verification failed: {e}", "warning")
-    else:
-        flash("XUI sync disabled (local DB mode only).", "success")
+            return client
+        except XUIClientError as e:
+            last_error = e
+            if not allow_login_refresh:
+                raise
 
-    log_event("Renewal / XUI", "Updated XUI Session", "Updated XUI PHPSESSID / sync configuration")
-    return redirect(url_for("index"))
+    username = (os.getenv("XUI_USERNAME") or "").strip()
+    password = os.getenv("XUI_PASSWORD") or ""
+    if not username or not password:
+        if last_error:
+            raise last_error
+        raise XUIClientError(
+            "No valid XUI session. Set XUI_USERNAME / XUI_PASSWORD in .env "
+            "or open XUI Sync and sign in."
+        )
+
+    new_sid = XUIClient.login(username, password)
+    set_setting(conn, "xui_phpsessid", new_sid)
+    client = XUIClient(new_sid)
+    client.verify_session()
+    try:
+        credits = client.get_credits()
+        set_setting(conn, "xui_cached_credits", str(credits))
+    except Exception:
+        pass
+    log_event(
+        "Renewal / XUI",
+        "Refreshed XUI Session",
+        f"Automatic login as '{username}' obtained a fresh PHPSESSID",
+        conn=conn,
+    )
+    return client
+
+
+@app.route("/xui-session", methods=["POST"])
+def update_xui_session():
+    enabled = "true" if request.form.get("xui_enabled") == "on" else "false"
+    require_expired = "true" if request.form.get("xui_require_expired") == "on" else "false"
+    action_type = request.form.get("action_type", "save")
+
+    conn = get_db_connection()
+    try:
+        set_setting(conn, "xui_enabled", enabled)
+        set_setting(conn, "xui_require_expired", require_expired)
+
+        if action_type == "login":
+            username = (request.form.get("xui_username") or os.getenv("XUI_USERNAME") or "").strip()
+            password = request.form.get("xui_password")
+            if password is None or str(password) == "":
+                password = os.getenv("XUI_PASSWORD") or ""
+            else:
+                password = str(password)
+            try:
+                phpsessid = XUIClient.login(username, password)
+                set_setting(conn, "xui_phpsessid", phpsessid)
+                client = XUIClient(phpsessid)
+                client.verify_session()
+                try:
+                    credits = client.get_credits()
+                    set_setting(conn, "xui_cached_credits", str(credits))
+                except Exception:
+                    credits = None
+                flash(
+                    "Signed into XUI and saved a fresh PHPSESSID"
+                    + (f" · {credits} credits" if credits is not None else "")
+                    + ".",
+                    "success",
+                )
+                log_event(
+                    "Renewal / XUI",
+                    "Logged into XUI",
+                    f"Obtained PHPSESSID via panel login as '{username}'",
+                    conn=conn,
+                )
+            except Exception as e:
+                flash(f"XUI login failed: {e}", "warning")
+            return redirect(url_for("index"))
+
+        phpsessid = request.form.get("phpsessid", "").strip()
+        # Allow user to paste either raw cookie value or full 'PHPSESSID=xyz' string
+        if "PHPSESSID=" in phpsessid:
+            phpsessid = phpsessid.split("PHPSESSID=", 1)[1].split(";", 1)[0].strip()
+
+        # Empty cookie + env credentials → fetch automatically
+        if not phpsessid and (os.getenv("XUI_USERNAME") or "").strip() and (os.getenv("XUI_PASSWORD") or ""):
+            try:
+                phpsessid = XUIClient.login(
+                    os.getenv("XUI_USERNAME", "").strip(),
+                    os.getenv("XUI_PASSWORD") or "",
+                )
+            except Exception as e:
+                flash(f"Could not auto-login to XUI: {e}", "warning")
+                return redirect(url_for("index"))
+
+        set_setting(conn, "xui_phpsessid", phpsessid)
+
+        if action_type == "test" or enabled == "true":
+            try:
+                client = get_verified_xui_client(conn, phpsessid=phpsessid, allow_login_refresh=True)
+                flash("XUI session saved and verified — connected to iptvottawa.ca!", "success")
+            except Exception as e:
+                flash(f"XUI Session Saved, but verification failed: {e}", "warning")
+        else:
+            flash("XUI sync disabled (local DB mode only).", "success")
+
+        log_event("Renewal / XUI", "Updated XUI Session", "Updated XUI PHPSESSID / sync configuration", conn=conn)
+        return redirect(url_for("index"))
+    finally:
+        conn.close()
 
 @app.route("/extend/<int:sub_id>", methods=["POST"])
 def extend_subscriber(sub_id):
@@ -484,9 +754,14 @@ def extend_subscriber(sub_id):
         new_expiry_str = format_db_date(new_dt)
 
         cursor.execute(f"UPDATE {TABLE} SET expirydate=%s WHERE id=%s", (new_expiry_str, sub_id))
-        conn.commit()
-
         label = "1 year" if months == 12 else f"{months} month{'s' if months > 1 else ''}"
+        log_event(
+            "Renewal / XUI",
+            "Extended Subscriber (Local)",
+            f"#{sub_id} {sub['firstname']} {sub['lastname']} (userid: {sub.get('userid') or 'none'}) +{label} ({format_db_date(base_date)} -> {new_expiry_str})",
+            conn=conn,
+        )
+        conn.commit()
         flash(
             f"Extended {sub['firstname']} {sub['lastname']} (#{sub_id}) locally by {label} "
             f"({format_db_date(base_date)} -> {new_expiry_str})",
@@ -510,14 +785,12 @@ def bulk_extend_subscribers():
         return redirect(url_for("index", filter=current_filter, search=current_search))
 
     conn = get_db_connection()
-    xui_phpsessid = get_setting(conn, "xui_phpsessid", os.getenv("XUI_PHPSESSID", ""))
     xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
 
     client = None
     if xui_enabled:
         try:
-            client = XUIClient(xui_phpsessid)
-            client.verify_session()
+            client = get_verified_xui_client(conn)
         except Exception as e:
             conn.close()
             flash(f"Bulk Extend Aborted — XUI session check failed: {e}", "warning")
@@ -578,6 +851,14 @@ def bulk_extend_subscribers():
 
         suffix = f" ({updated_rows} shared rows)" if updated_rows > 1 else ""
         succeeded.append(f"{uid_clean or sub['firstname']} -> {new_expiry_str}{suffix}")
+
+    if succeeded:
+        log_event(
+            "Renewal / XUI",
+            "Bulk Extended Subscribers",
+            f"Extended {len(succeeded)} account(s) by {label}{' (XUI synced)' if xui_enabled else ' (local only)'}: {', '.join(succeeded[:10])}{'...' if len(succeeded) > 10 else ''}",
+            conn=conn,
+        )
 
     cursor.close()
     conn.close()
@@ -681,11 +962,10 @@ def xui_credits():
         return jsonify({"error": "Not authenticated"}), 401
     conn = get_db_connection()
     try:
-        xui_phpsessid = get_setting(conn, "xui_phpsessid", os.getenv("XUI_PHPSESSID", ""))
         xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
-        if not xui_enabled or not xui_phpsessid:
+        if not xui_enabled:
             return jsonify({"enabled": False, "credits": None})
-        client = XUIClient(xui_phpsessid)
+        client = get_verified_xui_client(conn)
         credits = client.get_credits()
         set_setting(conn, "xui_cached_credits", str(credits))
         return jsonify({"enabled": True, "credits": credits})
@@ -703,12 +983,11 @@ def xui_expiring_week():
         return jsonify({"error": "Not authenticated"}), 401
     conn = get_db_connection()
     try:
-        xui_phpsessid = get_setting(conn, "xui_phpsessid", os.getenv("XUI_PHPSESSID", ""))
         xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
         if not xui_enabled:
             return jsonify({"error": "XUI sync is currently disabled."}), 400
 
-        client = XUIClient(xui_phpsessid)
+        client = get_verified_xui_client(conn)
         credits = client.get_credits()
         set_setting(conn, "xui_cached_credits", str(credits))
         lines = client.get_lines_expiring_within(days=7, include_recently_expired_days=3)
@@ -744,6 +1023,174 @@ def xui_expiring_week():
         conn.close()
 
 
+def _load_stale_notice_map(conn):
+    raw = get_setting(conn, "stale_xui_notices", "{}")
+    try:
+        data = json.loads(raw or "{}")
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_stale_notice_map(conn, notice_map):
+    set_setting(conn, "stale_xui_notices", json.dumps(notice_map))
+
+
+@app.route("/xui/stale-accounts", methods=["GET"])
+def xui_stale_accounts():
+    """
+    Find XUI lines expired for at least N months (default 3), map attached local
+    subscribers by userid, and return deletion-warning metadata.
+    """
+    if "user" not in session:
+        return jsonify({"error": "Not authenticated"}), 401
+
+    try:
+        months = int(request.args.get("months") or os.getenv("STALE_XUI_MONTHS", "3"))
+    except ValueError:
+        months = 3
+    months = max(1, min(months, 36))
+    stale_days = months * 30
+
+    try:
+        notice_days = int(os.getenv("STALE_DELETE_NOTICE_DAYS", "14"))
+    except ValueError:
+        notice_days = 14
+    notice_days = max(1, min(notice_days, 90))
+
+    conn = get_db_connection()
+    try:
+        xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
+        if not xui_enabled:
+            return jsonify({"error": "XUI sync is currently disabled."}), 400
+
+        client = get_verified_xui_client(conn)
+        lines = client.get_lines_expired_longer_than(days=stale_days, include_disabled=True)
+        notice_map = _load_stale_notice_map(conn)
+
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            f"SELECT id, firstname, lastname, email, userid, expirydate, connections "
+            f"FROM {TABLE} WHERE userid IS NOT NULL AND userid != ''"
+        )
+        local_by_uid = {}
+        for row in cursor.fetchall():
+            uid_key = (row.get("userid") or "").strip().lower()
+            if not uid_key:
+                continue
+            local_by_uid.setdefault(uid_key, []).append(row)
+        cursor.close()
+
+        today = date.today()
+        accounts = []
+        for item in lines:
+            uname = (item.get("username") or "").strip()
+            locals_for_uid = local_by_uid.get(uname.lower(), [])
+            local_subscribers = []
+            for sub in locals_for_uid:
+                email = (sub.get("email") or "").strip()
+                local_subscribers.append({
+                    "id": sub["id"],
+                    "firstname": sub.get("firstname") or "",
+                    "lastname": sub.get("lastname") or "",
+                    "email": email,
+                    "has_valid_email": bool(email and "@" in email and "." in email.split("@")[-1]),
+                    "expirydate": sub.get("expirydate") or "",
+                    "connections": sub.get("connections") or 1,
+                })
+
+            prior = notice_map.get(uname.lower(), {}) if isinstance(notice_map.get(uname.lower(), {}), dict) else {}
+            notified_at = prior.get("notified_at") or ""
+            delete_after = prior.get("delete_after") or ""
+            accounts.append({
+                **item,
+                "local_subscribers": local_subscribers,
+                "local_count": len(local_subscribers),
+                "email_count": sum(1 for s in local_subscribers if s["has_valid_email"]),
+                "notified_at": notified_at,
+                "delete_after": delete_after,
+                "notice_pending": bool(notified_at),
+            })
+
+        # Cache latest scan summary (account names + counts) without spamming Activity Log
+        set_setting(
+            conn,
+            "stale_xui_last_scan",
+            json.dumps({
+                "scanned_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "months": months,
+                "count": len(accounts),
+                "usernames": [a["username"] for a in accounts],
+            }),
+        )
+
+        return jsonify({
+            "months": months,
+            "stale_days": stale_days,
+            "notice_days": notice_days,
+            "delete_warning_date": (today + timedelta(days=notice_days)).isoformat(),
+            "count": len(accounts),
+            "accounts": accounts,
+            "scanned_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        })
+    except XUIClientError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Unexpected XUI error: {e}"}), 500
+    finally:
+        conn.close()
+
+
+@app.route("/xui/stale-accounts/notify", methods=["POST"])
+def xui_stale_mark_notified():
+    """Record that deletion-warning notices were opened/sent for stale XUI accounts."""
+    if "user" not in session:
+        return jsonify({"error": "Not authenticated"}), 401
+
+    payload = request.get_json(silent=True) or {}
+    usernames = payload.get("usernames") or []
+    if isinstance(usernames, str):
+        usernames = [usernames]
+    usernames = [str(u).strip() for u in usernames if str(u).strip()]
+    if not usernames:
+        return jsonify({"error": "No usernames provided."}), 400
+
+    try:
+        notice_days = int(payload.get("notice_days") or os.getenv("STALE_DELETE_NOTICE_DAYS", "14"))
+    except ValueError:
+        notice_days = 14
+    notice_days = max(1, min(notice_days, 90))
+    delete_after = (date.today() + timedelta(days=notice_days)).isoformat()
+    notified_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    conn = get_db_connection()
+    try:
+        notice_map = _load_stale_notice_map(conn)
+        for uname in usernames:
+            notice_map[uname.lower()] = {
+                "username": uname,
+                "notified_at": notified_at,
+                "delete_after": delete_after,
+            }
+        _save_stale_notice_map(conn, notice_map)
+        log_event(
+            "Renewal / XUI",
+            "Sent Stale Account Deletion Warnings",
+            f"Marked {len(usernames)} stale XUI account(s) notified · delete after {delete_after}: "
+            + ", ".join(usernames[:12])
+            + ("..." if len(usernames) > 12 else ""),
+            conn=conn,
+        )
+        return jsonify({
+            "ok": True,
+            "notified_at": notified_at,
+            "delete_after": delete_after,
+            "count": len(usernames),
+        })
+    finally:
+        conn.close()
+
+
 @app.route("/xui/extend-week", methods=["POST"])
 def xui_extend_week():
     """Extend selected XUI lines after verifying available reseller credits (XUI-only)."""
@@ -772,13 +1219,12 @@ def xui_extend_week():
 
     conn = get_db_connection()
     try:
-        xui_phpsessid = get_setting(conn, "xui_phpsessid", os.getenv("XUI_PHPSESSID", ""))
         xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
         if not xui_enabled:
             flash("XUI sync is disabled.", "warning")
             return redirect(url_for("index"))
 
-        client = XUIClient(xui_phpsessid)
+        client = get_verified_xui_client(conn)
         available_credits = client.get_credits()
         required_credits = len(unique_users) * months
 
@@ -805,8 +1251,15 @@ def xui_extend_week():
                 else:
                     failed.append(f"{uname}: {msg}")
 
-        conn.commit()
         remaining = available_credits - (len(succeeded) * months)
+        if succeeded:
+            log_event(
+                "Renewal / XUI",
+                "Extended XUI Line(s)",
+                f"Extended {len(succeeded)} XUI account(s) by +{months}M (est. {remaining} credits left): {', '.join(succeeded)}",
+                conn=conn,
+            )
+        conn.commit()
         if succeeded:
             flash(
                 f"Extended {len(succeeded)} XUI account(s) (+{months}M, est. {remaining} credits left): {', '.join(succeeded)}",
@@ -852,12 +1305,11 @@ def xui_next_available_slot():
 
     conn = get_db_connection()
     try:
-        xui_phpsessid = get_setting(conn, "xui_phpsessid", os.getenv("XUI_PHPSESSID", ""))
         xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
         if not xui_enabled:
             return jsonify({"error": "XUI sync is disabled — enable XUI Sync to check live XUI accounts."}), 400
 
-        client = XUIClient(xui_phpsessid)
+        client = get_verified_xui_client(conn)
         xui_lines = client.get_all_lines(include_trials=False)
 
         # Aggregate current local subscriber counts & connections per userid
@@ -947,6 +1399,7 @@ def xui_next_available_slot():
 
 @app.route("/backup-db", methods=["GET"])
 def backup_database():
+    log_event("System / Auth", "Exported Database Backup", "Downloaded full SQL database backup")
     """Generate and download a timestamped SQL dump of the subscribers table."""
     if "user" not in session:
         return redirect(url_for("login"))
@@ -1030,6 +1483,123 @@ def backup_database():
         conn.close()
 
 
+@app.route("/restore-db", methods=["POST"])
+def restore_database():
+    """
+    Restore the subscribers table from an uploaded .sql backup produced by /backup-db.
+    Destructive: replaces the current subscribers table. Admin only.
+    """
+    if "user" not in session:
+        return redirect(url_for("login"))
+
+    confirm = (request.form.get("confirm") or "").strip().lower()
+    if confirm not in ("yes", "on", "true", "1"):
+        flash("Restore cancelled — confirmation required.", "warning")
+        return redirect(url_for("index"))
+
+    upload = request.files.get("backup_file")
+    if not upload or not upload.filename:
+        flash("No backup file selected.", "warning")
+        return redirect(url_for("index"))
+
+    filename = os.path.basename(upload.filename).strip()
+    if not filename.lower().endswith(".sql"):
+        flash("Backup file must be a .sql file.", "warning")
+        return redirect(url_for("index"))
+
+    raw = upload.read()
+    max_bytes = int(os.getenv("RESTORE_MAX_BYTES", str(20 * 1024 * 1024)))
+    if len(raw) > max_bytes:
+        flash(f"Backup file too large (max {max_bytes // (1024 * 1024)} MB).", "warning")
+        return redirect(url_for("index"))
+
+    try:
+        sql_text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            sql_text = raw.decode("latin-1")
+        except Exception:
+            flash("Could not read backup file as text.", "warning")
+            return redirect(url_for("index"))
+
+    sql_text = sql_text.strip()
+    if not sql_text:
+        flash("Backup file is empty.", "warning")
+        return redirect(url_for("index"))
+
+    # Basic safety: must target our subscribers table and look like our dump format
+    table_token = f"`{TABLE}`"
+    if table_token not in sql_text and f" {TABLE} " not in sql_text:
+        flash(f"Backup does not appear to reference table `{TABLE}`.", "warning")
+        return redirect(url_for("index"))
+    if "DROP TABLE" not in sql_text.upper() or "CREATE TABLE" not in sql_text.upper():
+        flash("Backup must include DROP TABLE / CREATE TABLE statements (exported by Backup DB).", "warning")
+        return redirect(url_for("index"))
+
+    # Block dangerous multi-DB / privilege statements
+    banned = (
+        "DROP DATABASE",
+        "CREATE DATABASE",
+        "ALTER USER",
+        "CREATE USER",
+        "GRANT ",
+        "REVOKE ",
+        "LOAD_FILE",
+        "INTO OUTFILE",
+        "INTO DUMPFILE",
+    )
+    upper_sql = sql_text.upper()
+    for token in banned:
+        if token in upper_sql:
+            flash(f"Backup rejected — contains disallowed statement ({token.strip()}).", "warning")
+            return redirect(url_for("index"))
+
+    conn = get_db_connection()
+    cursor = None
+    try:
+        # Count rows before for the log
+        cursor = conn.cursor()
+        try:
+            cursor.execute(f"SELECT COUNT(*) FROM `{TABLE}`")
+            before_count = cursor.fetchone()[0]
+        except Exception:
+            before_count = None
+
+        # Execute dump (may contain multiple statements)
+        results = cursor.execute(sql_text, multi=True)
+        if results is not None:
+            for result in results:
+                if result.with_rows:
+                    result.fetchall()
+        conn.commit()
+
+        try:
+            cursor.execute(f"SELECT COUNT(*) FROM `{TABLE}`")
+            after_count = cursor.fetchone()[0]
+        except Exception:
+            after_count = None
+
+        if before_count is not None and after_count is not None:
+            detail = f"Restored `{TABLE}` from '{filename}' ({before_count} → {after_count} rows)"
+        elif after_count is not None:
+            detail = f"Restored `{TABLE}` from '{filename}' ({after_count} rows)"
+        else:
+            detail = f"Restored `{TABLE}` from '{filename}'"
+        log_event("System / Auth", "Restored Database Backup", detail, conn=conn)
+        flash(detail + ".", "success")
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        flash(f"Restore failed: {e}", "warning")
+    finally:
+        if cursor is not None:
+            cursor.close()
+        conn.close()
+
+    return redirect(url_for("index"))
+
 
 @app.route("/events", methods=["GET"])
 def get_events():
@@ -1096,16 +1666,9 @@ def system_status():
     from concurrent.futures import ThreadPoolExecutor
     import requests as http_req
 
-    conn = get_db_connection()
-    try:
-        xui_phpsessid = get_setting(conn, "xui_phpsessid", os.getenv("XUI_PHPSESSID", ""))
-    finally:
-        conn.close()
-
     def check_xui():
         t0 = time.monotonic()
-        client = XUIClient(xui_phpsessid)
-        base_url = client.base_url
+        base_url = os.getenv("XUI_URL", XUIClient.DEFAULT_BASE_URL).rstrip("/")
         try:
             # 1. Check if the XUI panel host/login page responds over HTTP
             probe = http_req.get(f"{base_url}/login", timeout=8, allow_redirects=True)
@@ -1128,17 +1691,10 @@ def system_status():
                 "url": base_url,
             }
 
-        # 2. Panel is online — verify whether we can log in / session is valid
-        if not xui_phpsessid:
-            return {
-                "state": "warn",
-                "label": "Online · Login Required",
-                "detail": "Panel is reachable, but no XUI PHPSESSID is configured.",
-                "latency_ms": latency_ms,
-                "url": base_url,
-            }
+        # 2. Panel is online — verify session (auto-login if env credentials exist)
+        conn_xui = get_db_connection()
         try:
-            client.verify_session()
+            get_verified_xui_client(conn_xui)
             latency_ms = int((time.monotonic() - t0) * 1000)
             return {
                 "state": "ok",
@@ -1156,6 +1712,8 @@ def system_status():
                 "latency_ms": latency_ms,
                 "url": base_url,
             }
+        finally:
+            conn_xui.close()
 
     def check_webplayer():
         player_url = os.getenv("WEBPLAYER_URL", "https://iptvottawa.ca/webplayer").strip()
@@ -1235,9 +1793,9 @@ def _parse_target_chat(raw_chat_id):
 
 @app.route("/telegram/settings", methods=["GET", "POST"])
 def telegram_settings():
-    """Get or save Telegram API credentials and target Chat ID."""
-    if "user" not in session:
-        return jsonify({"error": "Not authenticated"}), 401
+    """Get or save Telegram API credentials and target Chat ID (admin only)."""
+    if not is_admin():
+        return jsonify({"error": "Forbidden — admin access required."}), 403
 
     conn = get_db_connection()
     try:

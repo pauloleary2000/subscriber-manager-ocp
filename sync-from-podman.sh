@@ -16,6 +16,8 @@ rm -rf ./templates
 cp -R "$SRC_DIR/templates" ./templates
 
 python3 - << 'INNER'
+from pathlib import Path
+
 with open("app.py", "r") as f:
     code = f.read()
 
@@ -46,6 +48,16 @@ def healthz():
     print("Injected /healthz probe endpoint into synced app.py")
 else:
     print("/healthz already present in app.py")
+
+# Keep the MariaDB ConfigMap init.sql aligned with the synced bootstrap file.
+init = Path("init.sql").read_text().rstrip() + "\n"
+indented = "".join("    " + (line if line.strip() else "") + "\n" for line in init.splitlines())
+path = Path("manifests/mariadb.yaml")
+text = path.read_text()
+start = text.index("  init.sql: |\n")
+end = text.index("---\n", start)
+path.write_text(text[:start] + "  init.sql: |\n" + indented + text[end:])
+print("Updated manifests/mariadb.yaml ConfigMap from init.sql")
 INNER
 
 echo "Synced application files from $SRC_DIR successfully."

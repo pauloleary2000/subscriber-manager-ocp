@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test Service — Signing In</title>
+    <style>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+        .box {
+            text-align: center;
+            padding: 1.5rem;
+            max-width: 24rem;
+        }
+        .spinner {
+            width: 2rem;
+            height: 2rem;
+            border: 3px solid #334155;
+            border-top-color: #38bdf8;
+            border-radius: 50%;
+            margin: 0 auto 1rem;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .muted { color: #94a3b8; font-size: 0.85rem; margin-top: 0.5rem; word-break: break-all; }
+        .actions { margin-top: 1.25rem; display: none; gap: 0.5rem; justify-content: center; flex-wrap: wrap; }
+        .actions.show { display: flex; }
+        button {
+            appearance: none;
+            border: 0;
+            border-radius: 0.5rem;
+            padding: 0.55rem 0.9rem;
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+            background: #0284c7;
+            color: #fff;
+        }
+        button.secondary { background: #334155; }
+        .error {
+            display: none;
+            margin-top: 1rem;
+            padding: 0.75rem;
+            border-radius: 0.5rem;
+            background: #7f1d1d;
+            color: #fecaca;
+            font-size: 0.85rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <div class="spinner" id="spinner"></div>
+        <div id="status">Signing into webplayer…</div>
+        <div class="muted">{{ username }} · {{ player_host }}</div>
+        <div class="muted" style="margin-top:0.35rem">Logging in, then opening Live Sports</div>
+        <div class="error" id="errorBox"></div>
+        <div class="actions" id="actions">
+            <button type="button" onclick="goLanding()">Open Live Page</button>
+            <button type="button" class="secondary" onclick="doTopLevelLogin()">Retry Login</button>
+        </div>
+    </div>
+
+    <!--
+      Must be a top-level POST (not a hidden iframe). Modern browsers block
+      third-party cookies from cross-site iframe responses, so the old flow
+      opened Live Sports while still logged out.
+    -->
+    <form id="loginForm" method="POST" action="{{ login_url }}" accept-charset="UTF-8">
+        <input type="hidden" name="username" value="{{ username }}">
+        <input type="hidden" name="password" value="{{ password }}">
+    </form>
+
+    <script>
+        var landingUrl = {{ landing_url | tojson }};
+
+        function goLanding() {
+            window.location.replace(landingUrl);
+        }
+
+        function doTopLevelLogin() {
+            document.getElementById("loginForm").submit();
+        }
+
+        (function () {
+            var form = document.getElementById("loginForm");
+            var statusEl = document.getElementById("status");
+            var err = document.getElementById("errorBox");
+            var actions = document.getElementById("actions");
+
+            try {
+                statusEl.textContent = "Signing in…";
+
+                // Opener will navigate this named popup to Live Sports after login
+                // has had time to set first-party cookies on the webplayer host.
+                try {
+                    if (window.opener && !window.opener.closed) {
+                        window.opener.postMessage({
+                            type: "iptv-test-service-armed",
+                            landing: landingUrl
+                        }, window.location.origin);
+                    }
+                } catch (msgErr) {}
+
+                form.submit();
+            } catch (e) {
+                document.getElementById("spinner").style.display = "none";
+                statusEl.textContent = "Could not start login";
+                err.style.display = "block";
+                err.textContent = String(e);
+                actions.classList.add("show");
+            }
+        })();
+    </script>
+</body>
+</html>

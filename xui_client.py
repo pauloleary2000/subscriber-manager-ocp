@@ -2,9 +2,12 @@
 XUI One Reseller Panel HTTP Client.
 
 Provides session-authenticated helpers to:
+- Sign into the reseller panel with username/password and capture a PHPSESSID
+  (same form POST the browser uses, including the `login` submit field).
 - Verify an active PHPSESSID session against the XUI dashboard.
 - Query live reseller credit balances (`owner_credits`).
 - List XUI lines expiring within a configurable window (excluding trial/disabled lines).
+- List long-expired lines for cleanup / deletion-warning workflows.
 - Safely extend existing lines while preserving package tier (Clean/Adult, VOD/No-VOD, MAG)
   and bouquet assignments.
 """
@@ -12,7 +15,7 @@ Provides session-authenticated helpers to:
 import calendar
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 import requests
 
 
@@ -75,27 +78,125 @@ PACKAGE_TIERS = {
 class XUIClient:
     """HTTP session wrapper around the XUI One reseller web panel."""
 
+    DEFAULT_BASE_URL = "https://iptvottawa.ca/SCHSEGZi"
+    DEFAULT_UA = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+    )
+
     def __init__(self, phpsessid):
-        self.base_url = os.getenv("XUI_URL", "https://iptvottawa.ca/SCHSEGZi").rstrip("/")
+        self.base_url = os.getenv("XUI_URL", self.DEFAULT_BASE_URL).rstrip("/")
         self.member_id = os.getenv("XUI_MEMBER_ID", "35")
         self.phpsessid = (phpsessid or "").strip()
 
         if not self.phpsessid:
             raise XUIClientError(
-                "No XUI PHPSESSID session cookie saved. Click 'XUI Sync' in the header to set it."
+                "No XUI PHPSESSID session cookie saved. Use XUI Sync → Sign in, "
+                "or set XUI_USERNAME / XUI_PASSWORD for automatic login."
             )
 
         self.session = requests.Session()
         self.session.cookies.set("PHPSESSID", self.phpsessid, domain="iptvottawa.ca")
         self.session.cookies.set("theme", "0", domain="iptvottawa.ca")
         self.session.headers.update({
-            "User-Agent": (
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
-            ),
+            "User-Agent": self.DEFAULT_UA,
             "Accept": "*/*",
             "Origin": "https://iptvottawa.ca",
         })
+
+    @classmethod
+    def login(cls, username, password):
+        """
+        Sign into the XUI reseller panel and return a fresh PHPSESSID.
+
+        Posts to `{XUI_URL}/login` the same way the browser form does, then
+        reads the session cookie. Raises XUIClientError on bad credentials.
+        """
+        username = (username or "").strip()
+        password = password or ""
+        if not username or not password:
+            raise XUIClientError(
+                "XUI username and password are required. Set XUI_USERNAME / "
+                "XUI_PASSWORD in .env, or enter them in the XUI Sync modal."
+            )
+
+        base_url = os.getenv("XUI_URL", cls.DEFAULT_BASE_URL).rstrip("/")
+        session = requests.Session()
+        session.headers.update({
+            "User-Agent": cls.DEFAULT_UA,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Origin": "https://iptvottawa.ca",
+            "Referer": f"{base_url}/login",
+        })
+
+        def _extract_phpsessid(jar):
+            # Prefer cookies scoped to the panel path when multiple exist
+            matches = []
+            for cookie in jar:
+                if cookie.name == "PHPSESSID" and cookie.value:
+                    matches.append(cookie)
+            if not matches:
+                return ""
+            matches.sort(key=lambda c: (0 if "/SCHSEGZi" in (c.path or "") else 1, -len(c.path or "")))
+            return matches[0].value
+
+        def _login_error_hint(html):
+            text = html or ""
+            for pat in (
+                r'class=["\'][^"\']*alert[^"\']*["\'][^>]*>(.*?)</div>',
+                r'id=["\'][^"\']*error[^"\']*["\'][^>]*>(.*?)</',
+                r'data-notify=["\'][^"\']*["\'][^>]*>(.*?)</',
+            ):
+                m = re.search(pat, text, re.I | re.S)
+                if m:
+                    cleaned = re.sub(r"<[^>]+>", " ", m.group(1))
+                    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+                    if cleaned:
+                        return cleaned[:180]
+            return ""
+
+        # Establish initial PHPSESSID (panel issues one on the login page)
+        session.get(f"{base_url}/login", timeout=20, allow_redirects=True)
+
+        # XUI's submit button is name="login" — many builds only process POST when that key is present.
+        resp = session.post(
+            f"{base_url}/login",
+            data={
+                "referrer": "",
+                "username": username,
+                "password": password,
+                "login": "Login",
+            },
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Referer": f"{base_url}/login",
+            },
+            timeout=20,
+            allow_redirects=True,
+        )
+
+        still_on_login = "/login" in (resp.url or "") and 'name="password"' in (resp.text or "")
+        if still_on_login or resp.status_code >= 400:
+            hint = _login_error_hint(resp.text)
+            raise XUIClientError(
+                "XUI login failed — check username/password"
+                + (f" ({hint})" if hint else "")
+                + ". You do not need to log out of Chrome first."
+            )
+
+        phpsessid = session.cookies.get("PHPSESSID") or _extract_phpsessid(session.cookies)
+        if not phpsessid:
+            raise XUIClientError("XUI login appeared to succeed but no PHPSESSID cookie was returned.")
+
+        # Confirm the new session can reach the dashboard
+        probe = session.get(f"{base_url}/dashboard", timeout=20, allow_redirects=True)
+        if "/login" in probe.url or 'name="password"' in probe.text:
+            raise XUIClientError(
+                "XUI login returned a session that could not open the dashboard. "
+                "Try Sign in again; a previous browser session is not required."
+            )
+
+        return phpsessid
 
     def match_existing_tier(self, months, orig_package=""):
         """Infer the appropriate XUI package ID, label, credit cost, and duration string."""
@@ -245,6 +346,87 @@ class XUIClient:
         results.sort(key=lambda x: x["exp_date"])
         return results
 
+    def get_lines_expired_longer_than(self, days=90, include_disabled=True):
+        """
+        Fetch non-trial XUI lines whose expiration date is at least `days` in the past.
+        Used for long-stale account cleanup notices.
+        """
+        self.verify_session()
+        ajax_headers = {
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": f"{self.base_url}/lines",
+        }
+        all_rows = []
+        start = 0
+        page_size = 500
+
+        while True:
+            params = {
+                "id": "lines",
+                "action": "lines",
+                "start": start,
+                "length": page_size,
+            }
+            r = self.session.get(f"{self.base_url}/table.php", params=params, headers=ajax_headers, timeout=20)
+            r.raise_for_status()
+            payload = r.json()
+            rows = payload.get("data", []) if isinstance(payload, dict) else []
+            if not rows:
+                break
+            all_rows.extend(rows)
+            if len(rows) < page_size:
+                break
+            start += page_size
+
+        now = datetime.now()
+        cutoff = now - timedelta(days=max(1, int(days)))
+        results = []
+
+        def strip_html(val):
+            txt = re.sub(r"<br\s*/?>", " ", str(val or ""), flags=re.IGNORECASE)
+            txt = re.sub(r"<[^>]+>", "", txt)
+            return re.sub(r"\s+", " ", txt).strip()
+
+        for row in all_rows:
+            if not isinstance(row, list) or len(row) < 10:
+                continue
+            line_id = strip_html(row[0])
+            username = strip_html(row[1])
+            owner = strip_html(row[3])
+            status_html = str(row[4] or "")
+            trial_html = str(row[5] or "")
+            max_conn = strip_html(row[8]) if len(row) > 8 else "1"
+            exp_clean = strip_html(row[9])
+
+            if "fa-check" in trial_html.lower() and "text-success" in trial_html.lower():
+                continue
+
+            is_disabled = ("disabled" in status_html.lower() or "banned" in status_html.lower())
+            if is_disabled and not include_disabled:
+                continue
+
+            exp_dt = self.parse_xui_exp(exp_clean)
+            if not exp_dt or exp_dt > cutoff:
+                continue
+
+            days_expired = max(0, int((now - exp_dt).total_seconds() // 86400))
+            status_m = re.search(r'''title=["']([^"']+)["']''', status_html, re.IGNORECASE)
+            status_label = status_m.group(1) if status_m else ("Disabled" if is_disabled else "Expired")
+            results.append({
+                "line_id": line_id,
+                "username": username,
+                "owner": owner,
+                "status": status_label,
+                "is_disabled": is_disabled,
+                "max_connections": max_conn,
+                "exp_date": exp_dt.strftime("%Y-%m-%d %H:%M"),
+                "days_expired": days_expired,
+                "months_expired": round(days_expired / 30.0, 1),
+            })
+
+        results.sort(key=lambda x: x["exp_date"])
+        return results
+
     def find_line_id(self, username):
         """Look up the numeric XUI line ID for an exact username match."""
         if not username:
@@ -334,7 +516,7 @@ class XUIClient:
         """
         Verify live XUI expiration before extending to prevent accidental double-spends:
         - strict_expired_only=True: only extends if XUI exp_date <= now.
-        - strict_expired_only=False: allows extending if expired or expiring within the current month.
+        - strict_expired_only=False: allows extending if expired or expiring within the next 14 days.
         """
         self.verify_session()
         line_id = self.find_line_id(username)
@@ -356,11 +538,10 @@ class XUIClient:
                     xui_exp_dt=parsed_xui_exp,
                 )
         else:
-            last_day = calendar.monthrange(now.year, now.month)[1]
-            eom_dt = now.replace(day=last_day, hour=23, minute=59, second=59)
-            if parsed_xui_exp > eom_dt:
+            cutoff_dt = now + timedelta(days=14)
+            if parsed_xui_exp > cutoff_dt:
                 raise XUIAlreadyActiveError(
-                    f"Account '{username}' is already active past this month in XUI (panel exp: {parsed_xui_exp.strftime('%Y-%m-%d %H:%M')})",
+                    f"Account '{username}' still has more than 14 days left in XUI (panel exp: {parsed_xui_exp.strftime('%Y-%m-%d %H:%M')})",
                     xui_exp_dt=parsed_xui_exp,
                 )
 
