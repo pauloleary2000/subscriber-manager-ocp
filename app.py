@@ -118,6 +118,12 @@ def is_admin():
     return is_authenticated() and session.get("role") == ROLE_ADMIN
 
 
+
+def telegram_feature_enabled():
+    """Telegram drawer/API — off by default until explicitly re-enabled."""
+    return os.getenv("TELEGRAM_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
 def admin_auth_configured():
     return bool(ADMIN_PASSWORD_HASH or ADMIN_PASSWORD)
 
@@ -129,6 +135,7 @@ def inject_auth_context():
         "is_staff": is_authenticated() and session.get("role") == ROLE_STAFF,
         "current_user": session.get("user", ""),
         "user_role": session.get("role", ""),
+        "telegram_enabled": telegram_feature_enabled(),
     }
 
 
@@ -1800,6 +1807,8 @@ def _parse_target_chat(raw_chat_id):
 @app.route("/telegram/settings", methods=["GET", "POST"])
 def telegram_settings():
     """Get or save Telegram API credentials and target Chat ID (admin only)."""
+    if not telegram_feature_enabled():
+        return jsonify({"error": "Telegram features are disabled.", "enabled": False}), 404
     if not is_admin():
         return jsonify({"error": "Forbidden — admin access required."}), 403
 
@@ -1845,6 +1854,8 @@ def telegram_settings():
 @app.route("/telegram/messages", methods=["GET"])
 def telegram_messages():
     """Fetch the 25 most recent messages (across all sub-chat topics) via Telethon."""
+    if not telegram_feature_enabled():
+        return jsonify({"error": "Telegram features are disabled.", "enabled": False, "messages": []}), 404
     if "user" not in session:
         return jsonify({"error": "Not authenticated"}), 401
 

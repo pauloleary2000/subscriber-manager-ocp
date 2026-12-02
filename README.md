@@ -52,6 +52,7 @@ Important keys for a useful UI (same meanings as the Podman README):
 - `ADMIN_*` / `STAFF_*` — login
 - `XUI_URL`, `XUI_MEMBER_ID`, optional `XUI_USERNAME` / `XUI_PASSWORD`
 - `WEBPLAYER_URL`, `TEST_SERVICE_*`
+- `TELEGRAM_ENABLED` — default `false`; set `true` only if you want the Telegram drawer
 - `MYSQL_*` — MariaDB bootstrap (must match `DB_USER` / `DB_PASSWORD` / `DB_NAME`)
 
 Fresh MariaDB only creates empty tables from `init.sql`. Restore subscribers with
