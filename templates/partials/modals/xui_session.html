@@ -8,8 +8,8 @@
         </div>
         <p class="text-sm text-slate-600 mb-4">
             Preferred: sign in with your XUI reseller username/password. The app fetches a fresh
-            <code>PHPSESSID</code> automatically (also used when a saved session expires, if
-            <code>XUI_USERNAME</code> / <code>XUI_PASSWORD</code> are set in <code>.env</code>).
+            <code>PHPSESSID</code> and can remember credentials in <code>.env</code> (and app
+            settings) so expired sessions refresh without typing them again.
         </p>
         <form method="POST" action="/xui-session" class="space-y-4" autocomplete="off">
             <div class="flex items-center gap-2">
@@ -33,10 +33,15 @@
                 <div>
                     <label class="block text-xs font-semibold text-slate-500 uppercase mb-1" for="xuiPassword">XUI Password</label>
                     <input type="password" id="xuiPassword" name="xui_password" value=""
-                           placeholder="{{ 'Leave blank to use XUI_PASSWORD from .env' if xui_password_configured else 'XUI panel password' }}"
+                           placeholder="{{ 'Leave blank to use saved password' if xui_password_configured else 'XUI panel password' }}"
                            class="w-full border border-slate-300 p-2 rounded-lg text-sm" autocomplete="new-password"
                            data-lpignore="true" data-1p-ignore data-form-type="other">
                 </div>
+                <label class="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
+                    <input type="checkbox" id="rememberXuiCredentials" name="remember_xui_credentials" value="on" checked
+                           class="mt-0.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-500">
+                    <span>Remember username/password in <code>.env</code> for automatic sign-in next time</span>
+                </label>
                 <button type="submit" name="action_type" value="login"
                         class="w-full px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-semibold">
                     Sign in &amp; Save Session

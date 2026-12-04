@@ -11,6 +11,7 @@ import hmac
 from werkzeug.security import check_password_hash
 import json
 import os
+from pathlib import Path
 import re
 import calendar
 from datetime import datetime, date, timedelta
@@ -81,6 +82,10 @@ ADMIN_ONLY_ENDPOINTS = {
     "clear_events",
     "system_status",
     "telegram_settings",
+    "finance_summary",
+    "finance_add_entry",
+    "finance_delete_entry",
+    "finance_save_settings",
 }
 
 
@@ -143,6 +148,7 @@ def forbid_staff_response():
     wants_json = (
         request.path.startswith("/xui/")
         or request.path.startswith("/telegram/")
+        or request.path.startswith("/finance")
         or request.path.startswith("/events")
         or request.path.startswith("/system-status")
         or request.path.startswith("/backup-db")
@@ -415,6 +421,323 @@ def log_event(category, action, details="", conn=None, actor=None):
             except Exception:
                 pass
 
+
+FINANCE_DEFAULTS = {
+    "currency": "CAD",
+    "credit_cost": 2.00,
+    "price_1m_1": 15.00,
+    "price_1m_multi": 20.00,
+    "price_3m_1": 40.00,
+    "price_3m_multi": 55.00,
+    "price_12m_1": 120.00,
+    "price_12m_multi": 160.00,
+    "auto_log_revenue": True,
+}
+
+
+def _parse_money(val, default=0.0):
+    try:
+        parsed = float(str(val).strip())
+        if parsed < 0:
+            return round(float(default), 2)
+        return round(parsed, 2)
+    except (TypeError, ValueError):
+        return round(float(default), 2)
+
+
+def ensure_finance_ledger_table(conn):
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS finance_ledger (
+            id INT NOT NULL AUTO_INCREMENT,
+            entry_date DATE NOT NULL,
+            entry_type VARCHAR(24) NOT NULL,
+            subscriber_id INT DEFAULT NULL,
+            userid VARCHAR(64) DEFAULT '',
+            customer_name VARCHAR(120) DEFAULT '',
+            months INT NOT NULL DEFAULT 1,
+            connections INT NOT NULL DEFAULT 1,
+            credits_used DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            method VARCHAR(32) DEFAULT '',
+            source VARCHAR(32) DEFAULT 'manual',
+            notes VARCHAR(255) DEFAULT '',
+            actor VARCHAR(64) DEFAULT '',
+            created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_finance_entry_date (entry_date),
+            KEY idx_finance_type_date (entry_type, entry_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """)
+    conn.commit()
+    cursor.close()
+
+
+def get_finance_config(conn):
+    currency = (get_setting(conn, "finance_currency", FINANCE_DEFAULTS["currency"]) or "CAD").strip().upper()[:8]
+    auto_raw = (get_setting(conn, "finance_auto_log_revenue", "true" if FINANCE_DEFAULTS["auto_log_revenue"] else "false") or "true").strip().lower()
+    return {
+        "currency": currency if currency in ("CAD", "USD", "EUR", "GBP") else "CAD",
+        "credit_cost": _parse_money(get_setting(conn, "finance_credit_cost", ""), FINANCE_DEFAULTS["credit_cost"]),
+        "price_1m_1": _parse_money(get_setting(conn, "finance_price_1m_1", ""), FINANCE_DEFAULTS["price_1m_1"]),
+        "price_1m_multi": _parse_money(get_setting(conn, "finance_price_1m_multi", ""), FINANCE_DEFAULTS["price_1m_multi"]),
+        "price_3m_1": _parse_money(get_setting(conn, "finance_price_3m_1", ""), FINANCE_DEFAULTS["price_3m_1"]),
+        "price_3m_multi": _parse_money(get_setting(conn, "finance_price_3m_multi", ""), FINANCE_DEFAULTS["price_3m_multi"]),
+        "price_12m_1": _parse_money(get_setting(conn, "finance_price_12m_1", ""), FINANCE_DEFAULTS["price_12m_1"]),
+        "price_12m_multi": _parse_money(get_setting(conn, "finance_price_12m_multi", ""), FINANCE_DEFAULTS["price_12m_multi"]),
+        "auto_log_revenue": auto_raw in ("1", "true", "yes", "on"),
+    }
+
+
+def default_price_for_plan(cfg, months, connections=1):
+    try:
+        m = int(months or 1)
+    except (TypeError, ValueError):
+        m = 1
+    try:
+        conns = int(connections or 1)
+    except (TypeError, ValueError):
+        conns = 1
+    is_multi = conns >= 2
+    if m == 1:
+        return round(float(cfg["price_1m_multi"] if is_multi else cfg["price_1m_1"]), 2)
+    if m == 3:
+        return round(float(cfg["price_3m_multi"] if is_multi else cfg["price_3m_1"]), 2)
+    if m == 12:
+        return round(float(cfg["price_12m_multi"] if is_multi else cfg["price_12m_1"]), 2)
+    base_1m = float(cfg["price_1m_multi"] if is_multi else cfg["price_1m_1"])
+    return round(base_1m * max(m, 1), 2)
+
+
+def record_finance_entry(
+    conn,
+    entry_type,
+    amount,
+    credits_used=0.0,
+    entry_date=None,
+    subscriber_id=None,
+    userid="",
+    customer_name="",
+    months=1,
+    connections=1,
+    method="",
+    source="manual",
+    notes="",
+    actor=None,
+):
+    ensure_finance_ledger_table(conn)
+    if entry_date is None:
+        entry_date_str = date.today().isoformat()
+    elif isinstance(entry_date, (date, datetime)):
+        entry_date_str = entry_date.strftime("%Y-%m-%d")
+    else:
+        entry_date_str = str(entry_date).strip()[:10] or date.today().isoformat()
+
+    who = actor if actor is not None else session.get("user", "system")
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO finance_ledger
+            (entry_date, entry_type, subscriber_id, userid, customer_name, months, connections, credits_used, amount, method, source, notes, actor)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            entry_date_str,
+            str(entry_type)[:24],
+            subscriber_id,
+            str(userid or "")[:64],
+            str(customer_name or "")[:120],
+            int(months or 1),
+            int(connections or 1),
+            round(float(credits_used or 0.0), 2),
+            round(float(amount or 0.0), 2),
+            str(method or "")[:32],
+            str(source or "manual")[:32],
+            str(notes or "")[:255],
+            str(who or "")[:64],
+        ),
+    )
+    conn.commit()
+    cursor.close()
+
+
+def _shift_year_month(year, month, delta_months):
+    idx = year * 12 + (month - 1) + delta_months
+    return idx // 12, (idx % 12) + 1
+
+
+def build_finance_summary(conn, months_back=6, filter_month="", filter_type="all"):
+    ensure_finance_ledger_table(conn)
+    cfg = get_finance_config(conn)
+
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute(
+        """
+        SELECT id, entry_date, entry_type, subscriber_id, userid, customer_name,
+               months, connections, credits_used, amount, method, source, notes, actor
+        FROM finance_ledger
+        ORDER BY entry_date DESC, id DESC
+        """
+    )
+    rows = cursor.fetchall() or []
+
+    # Build active subscriber estimated monthly run-rate
+    cursor.execute(f"SELECT id, userid, expirydate, connections, notes FROM {TABLE}")
+    sub_rows = cursor.fetchall() or []
+    cursor.close()
+
+    est_monthly_revenue = 0.0
+    active_non_trial_count = 0
+    active_userids = set()
+    blank_userid_active = 0
+    for s in sub_rows:
+        if is_trial_subscriber(s):
+            continue
+        status, _ = parse_expiry_info(s.get("expirydate", ""))
+        if status not in ("active", "expiring_month"):
+            continue
+        active_non_trial_count += 1
+        conns = int(s.get("connections") or 1)
+        est_monthly_revenue += default_price_for_plan(cfg, 1, conns)
+        uid_k = (s.get("userid") or "").strip().lower()
+        if uid_k:
+            active_userids.add(uid_k)
+        else:
+            blank_userid_active += 1
+
+    est_monthly_credits = len(active_userids) + blank_userid_active
+    est_monthly_credit_cost = round(est_monthly_credits * cfg["credit_cost"], 2)
+    est_monthly_revenue = round(est_monthly_revenue, 2)
+    est_monthly_net = round(est_monthly_revenue - est_monthly_credit_cost, 2)
+
+    today = date.today()
+    month_buckets = {}
+    for offset in range(max(months_back, 1)):
+        y, m = _shift_year_month(today.year, today.month, -offset)
+        ym = f"{y:04d}-{m:02d}"
+        month_buckets[ym] = {
+            "month": ym,
+            "label": date(y, m, 1).strftime("%b %Y"),
+            "revenue": 0.0,
+            "credit_cost": 0.0,
+            "credits_used": 0.0,
+            "net": 0.0,
+            "margin_pct": 0.0,
+            "revenue_count": 0,
+            "spend_count": 0,
+        }
+
+    all_time = {
+        "revenue": 0.0,
+        "credit_cost": 0.0,
+        "credits_used": 0.0,
+        "net": 0.0,
+        "revenue_count": 0,
+        "spend_count": 0,
+    }
+
+    normalized_entries = []
+    for r in rows:
+        raw_d = r.get("entry_date")
+        if isinstance(raw_d, (date, datetime)):
+            d_str = raw_d.strftime("%Y-%m-%d")
+        else:
+            d_str = str(raw_d or "")[:10]
+        ym = d_str[:7] if len(d_str) >= 7 else today.strftime("%Y-%m")
+        if ym not in month_buckets and re.match(r"^\d{4}-\d{2}$", ym):
+            y_i, m_i = int(ym[:4]), int(ym[5:7])
+            month_buckets[ym] = {
+                "month": ym,
+                "label": date(y_i, m_i, 1).strftime("%b %Y"),
+                "revenue": 0.0,
+                "credit_cost": 0.0,
+                "credits_used": 0.0,
+                "net": 0.0,
+                "margin_pct": 0.0,
+                "revenue_count": 0,
+                "spend_count": 0,
+            }
+
+        etype = r.get("entry_type") or ""
+        amt = round(float(r.get("amount") or 0.0), 2)
+        cr = round(float(r.get("credits_used") or 0.0), 2)
+
+        if etype == "revenue":
+            if ym in month_buckets:
+                month_buckets[ym]["revenue"] += amt
+                month_buckets[ym]["revenue_count"] += 1
+            all_time["revenue"] += amt
+            all_time["revenue_count"] += 1
+        elif etype == "credit_spend":
+            if ym in month_buckets:
+                month_buckets[ym]["credit_cost"] += amt
+                month_buckets[ym]["credits_used"] += cr
+                month_buckets[ym]["spend_count"] += 1
+            all_time["credit_cost"] += amt
+            all_time["credits_used"] += cr
+            all_time["spend_count"] += 1
+
+        if filter_month and ym != filter_month:
+            continue
+        if filter_type in ("revenue", "credit_spend") and etype != filter_type:
+            continue
+
+        normalized_entries.append({
+            "id": r.get("id"),
+            "entry_date": d_str,
+            "month": ym,
+            "entry_type": etype,
+            "subscriber_id": r.get("subscriber_id"),
+            "userid": r.get("userid") or "",
+            "customer_name": r.get("customer_name") or "",
+            "months": int(r.get("months") or 1),
+            "connections": int(r.get("connections") or 1),
+            "credits_used": cr,
+            "amount": amt,
+            "method": r.get("method") or "",
+            "source": r.get("source") or "manual",
+            "notes": r.get("notes") or "",
+            "actor": r.get("actor") or "",
+        })
+
+    monthly_list = []
+    for ym in sorted(month_buckets.keys(), reverse=True):
+        b = month_buckets[ym]
+        rev = round(b["revenue"], 2)
+        cost = round(b["credit_cost"], 2)
+        net = round(rev - cost, 2)
+        margin = round((net / rev) * 100.0, 1) if rev > 0 else 0.0
+        b["revenue"] = rev
+        b["credit_cost"] = cost
+        b["credits_used"] = round(b["credits_used"], 2)
+        b["net"] = net
+        b["margin_pct"] = margin
+        monthly_list.append(b)
+
+    all_time["revenue"] = round(all_time["revenue"], 2)
+    all_time["credit_cost"] = round(all_time["credit_cost"], 2)
+    all_time["credits_used"] = round(all_time["credits_used"], 2)
+    all_time["net"] = round(all_time["revenue"] - all_time["credit_cost"], 2)
+    all_time["margin_pct"] = round((all_time["net"] / all_time["revenue"]) * 100.0, 1) if all_time["revenue"] > 0 else 0.0
+
+    current_ym = today.strftime("%Y-%m")
+    current_month = next((m for m in monthly_list if m["month"] == current_ym), monthly_list[0])
+
+    return {
+        "config": cfg,
+        "current_month": current_month,
+        "all_time": all_time,
+        "monthly": monthly_list[:12],
+        "recent_entries": normalized_entries[:100],
+        "estimated_run_rate": {
+            "active_subscribers": active_non_trial_count,
+            "active_xui_lines": est_monthly_credits,
+            "monthly_revenue": est_monthly_revenue,
+            "monthly_credit_cost": est_monthly_credit_cost,
+            "monthly_net": est_monthly_net,
+        },
+    }
+
 def get_end_of_month(today):
     last_day = calendar.monthrange(today.year, today.month)[1]
     return date(today.year, today.month, last_day)
@@ -478,8 +801,8 @@ def index():
     xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
     xui_require_expired = get_setting(conn, "xui_require_expired", "false") == "true"
     xui_credits = get_setting(conn, "xui_cached_credits", "")
-    xui_username = (os.getenv("XUI_USERNAME") or "").strip()
-    xui_password_configured = bool(os.getenv("XUI_PASSWORD") or "")
+    xui_username, xui_password_saved = get_xui_credentials(conn)
+    xui_password_configured = bool(xui_password_saved)
 
     cursor = conn.cursor(dictionary=True)
     if search:
@@ -495,6 +818,25 @@ def index():
         
     all_subscribers = cursor.fetchall()
     cursor.close()
+
+    finance_pill = None
+    finance_config = None
+    if is_admin():
+        try:
+            summary = build_finance_summary(conn, months_back=1)
+            finance_pill = summary["current_month"]
+            finance_config = summary["config"]
+        except Exception:
+            finance_pill = {
+                "month": date.today().strftime("%Y-%m"),
+                "label": date.today().strftime("%b %Y"),
+                "revenue": 0.0,
+                "credit_cost": 0.0,
+                "credits_used": 0.0,
+                "net": 0.0,
+            }
+            finance_config = dict(FINANCE_DEFAULTS)
+
     conn.close()
 
     counts = {
@@ -614,7 +956,85 @@ def index():
         xui_credits=xui_credits,
         xui_username=xui_username,
         xui_password_configured=xui_password_configured,
+        finance_pill=finance_pill,
+        finance_config=finance_config,
     )
+
+
+ENV_FILE_PATH = Path(os.getenv("ENV_FILE_PATH") or (Path(__file__).resolve().parent / ".env"))
+
+
+def upsert_env_file(updates, env_path=None):
+    """Update KEY=VALUE pairs in the local .env file. Returns True on success."""
+    path = Path(env_path) if env_path else ENV_FILE_PATH
+    if not updates:
+        return False
+    try:
+        existing = path.read_text() if path.exists() else ""
+    except OSError:
+        return False
+
+    def _render(key, value):
+        text = "" if value is None else str(value)
+        if any(ch in text for ch in [" ", "\t", "#", '"', "'", "\n"]):
+            escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+            return f'{key}="{escaped}"'
+        return f"{key}={text}"
+
+    lines = existing.splitlines()
+    seen = set()
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in line:
+            out.append(line)
+            continue
+        key, _, _ = line.partition("=")
+        key = key.strip()
+        if key in updates:
+            out.append(_render(key, updates[key]))
+            seen.add(key)
+        else:
+            out.append(line)
+    for key, value in updates.items():
+        if key not in seen:
+            out.append(_render(key, value))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(out) + ("\n" if out else ""))
+        return True
+    except OSError:
+        return False
+
+
+def get_xui_credentials(conn=None):
+    """XUI reseller username/password from env, falling back to app_settings."""
+    username = (os.getenv("XUI_USERNAME") or "").strip()
+    password = os.getenv("XUI_PASSWORD") or ""
+    if conn is not None:
+        if not username:
+            username = (get_setting(conn, "xui_username", "") or "").strip()
+        if not password:
+            password = get_setting(conn, "xui_password", "") or ""
+    return username, password
+
+
+def save_xui_credentials(conn, username, password):
+    """
+    Persist XUI credentials for future automatic logins.
+    Writes app_settings + process env, and updates .env when writable (local Podman).
+    """
+    username = (username or "").strip()
+    password = "" if password is None else str(password)
+    if not username or not password:
+        return False
+
+    set_setting(conn, "xui_username", username)
+    set_setting(conn, "xui_password", password)
+    os.environ["XUI_USERNAME"] = username
+    os.environ["XUI_PASSWORD"] = password
+    return upsert_env_file({"XUI_USERNAME": username, "XUI_PASSWORD": password})
+
 
 def get_verified_xui_client(conn, phpsessid=None, allow_login_refresh=True):
     """
@@ -638,14 +1058,13 @@ def get_verified_xui_client(conn, phpsessid=None, allow_login_refresh=True):
             if not allow_login_refresh:
                 raise
 
-    username = (os.getenv("XUI_USERNAME") or "").strip()
-    password = os.getenv("XUI_PASSWORD") or ""
+    username, password = get_xui_credentials(conn)
     if not username or not password:
         if last_error:
             raise last_error
         raise XUIClientError(
-            "No valid XUI session. Set XUI_USERNAME / XUI_PASSWORD in .env "
-            "or open XUI Sync and sign in."
+            "No valid XUI session. Sign in under XUI Sync (optionally save "
+            "credentials) or set XUI_USERNAME / XUI_PASSWORD in .env."
         )
 
     new_sid = XUIClient.login(username, password)
@@ -678,12 +1097,14 @@ def update_xui_session():
         set_setting(conn, "xui_require_expired", require_expired)
 
         if action_type == "login":
-            username = (request.form.get("xui_username") or os.getenv("XUI_USERNAME") or "").strip()
+            saved_user, saved_pass = get_xui_credentials(conn)
+            username = (request.form.get("xui_username") or saved_user or "").strip()
             password = request.form.get("xui_password")
             if password is None or str(password) == "":
-                password = os.getenv("XUI_PASSWORD") or ""
+                password = saved_pass or ""
             else:
                 password = str(password)
+            remember = request.form.get("remember_xui_credentials") == "on"
             try:
                 phpsessid = XUIClient.login(username, password)
                 set_setting(conn, "xui_phpsessid", phpsessid)
@@ -694,16 +1115,26 @@ def update_xui_session():
                     set_setting(conn, "xui_cached_credits", str(credits))
                 except Exception:
                     credits = None
+                cred_note = ""
+                if remember and username and password:
+                    wrote_env = save_xui_credentials(conn, username, password)
+                    cred_note = (
+                        " Credentials saved to .env for next time."
+                        if wrote_env
+                        else " Credentials saved for automatic refresh."
+                    )
                 flash(
                     "Signed into XUI and saved a fresh PHPSESSID"
                     + (f" · {credits} credits" if credits is not None else "")
-                    + ".",
+                    + "."
+                    + cred_note,
                     "success",
                 )
                 log_event(
                     "Renewal / XUI",
                     "Logged into XUI",
-                    f"Obtained PHPSESSID via panel login as '{username}'",
+                    f"Obtained PHPSESSID via panel login as '{username}'"
+                    + (" (credentials remembered)" if remember else ""),
                     conn=conn,
                 )
             except Exception as e:
@@ -716,12 +1147,10 @@ def update_xui_session():
             phpsessid = phpsessid.split("PHPSESSID=", 1)[1].split(";", 1)[0].strip()
 
         # Empty cookie + env credentials → fetch automatically
-        if not phpsessid and (os.getenv("XUI_USERNAME") or "").strip() and (os.getenv("XUI_PASSWORD") or ""):
+        saved_user, saved_pass = get_xui_credentials(conn)
+        if not phpsessid and saved_user and saved_pass:
             try:
-                phpsessid = XUIClient.login(
-                    os.getenv("XUI_USERNAME", "").strip(),
-                    os.getenv("XUI_PASSWORD") or "",
-                )
+                phpsessid = XUIClient.login(saved_user, saved_pass)
             except Exception as e:
                 flash(f"Could not auto-login to XUI: {e}", "warning")
                 return redirect(url_for("index"))
@@ -751,7 +1180,7 @@ def extend_subscriber(sub_id):
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute(f"SELECT firstname, lastname, userid, expirydate FROM {TABLE} WHERE id=%s", (sub_id,))
+    cursor.execute(f"SELECT firstname, lastname, userid, expirydate, connections FROM {TABLE} WHERE id=%s", (sub_id,))
     sub = cursor.fetchone()
 
     if sub:
@@ -769,6 +1198,36 @@ def extend_subscriber(sub_id):
             conn=conn,
         )
         conn.commit()
+
+        cfg = get_finance_config(conn)
+        rec_flag = (request.form.get("record_payment") or "").strip().lower()
+        should_log_rev = (
+            rec_flag in ("1", "true", "yes", "on")
+            if rec_flag
+            else cfg["auto_log_revenue"]
+        )
+        if should_log_rev:
+            conns = int(sub.get("connections") or 1)
+            pay_amt = _parse_money(
+                request.form.get("payment_amount"),
+                default_price_for_plan(cfg, months, conns),
+            )
+            pay_method = (request.form.get("payment_method") or "Quick Extend").strip()[:32]
+            if pay_amt > 0:
+                record_finance_entry(
+                    conn,
+                    entry_type="revenue",
+                    amount=pay_amt,
+                    subscriber_id=sub_id,
+                    userid=(sub.get("userid") or "").strip(),
+                    customer_name=f"{sub.get('firstname', '')} {sub.get('lastname', '')}".strip(),
+                    months=months,
+                    connections=conns,
+                    method=pay_method,
+                    source="quick_extend",
+                    notes=f"+{label} ({new_expiry_str})",
+                )
+
         flash(
             f"Extended {sub['firstname']} {sub['lastname']} (#{sub_id}) locally by {label} "
             f"({format_db_date(base_date)} -> {new_expiry_str})",
@@ -804,9 +1263,18 @@ def bulk_extend_subscribers():
             return redirect(url_for("index", filter=current_filter, search=current_search))
 
     cursor = conn.cursor(dictionary=True)
+    cfg = get_finance_config(conn)
+    if request.form.get("record_payment_present") == "1":
+        should_log_rev = (request.form.get("record_payment") or "").strip().lower() in ("1", "true", "yes", "on")
+    else:
+        should_log_rev = cfg["auto_log_revenue"]
+
     succeeded = []
     failed = []
     processed_userids = set()
+    succeeded_userids = set()
+    selected_paid_subs = []
+    seen_sub_ids = set()
     label = "1 year" if months == 12 else f"{months} month{'s' if months > 1 else ''}"
 
     for raw_id in sub_ids:
@@ -814,8 +1282,11 @@ def bulk_extend_subscribers():
             sub_id = int(raw_id)
         except ValueError:
             continue
+        if sub_id in seen_sub_ids:
+            continue
+        seen_sub_ids.add(sub_id)
 
-        cursor.execute(f"SELECT id, firstname, lastname, userid, expirydate, notes FROM {TABLE} WHERE id=%s", (sub_id,))
+        cursor.execute(f"SELECT id, firstname, lastname, userid, expirydate, connections, notes FROM {TABLE} WHERE id=%s", (sub_id,))
         sub = cursor.fetchone()
         if not sub:
             continue
@@ -829,6 +1300,7 @@ def bulk_extend_subscribers():
 
         # Hard guard: never extend the same userid more than once per batch
         if uid_key and uid_key in processed_userids:
+            selected_paid_subs.append((sub, uid_key, sub_id))
             continue
         if uid_key:
             processed_userids.add(uid_key)
@@ -851,13 +1323,58 @@ def bulk_extend_subscribers():
                 (new_expiry_str, uid_clean),
             )
             updated_rows = cursor.rowcount
+            succeeded_userids.add(uid_key)
         else:
             cursor.execute(f"UPDATE {TABLE} SET expirydate=%s WHERE id=%s", (new_expiry_str, sub_id))
             updated_rows = 1
         conn.commit()
 
+        if xui_enabled and client:
+            credit_amt = round(months * cfg["credit_cost"], 2)
+            record_finance_entry(
+                conn,
+                entry_type="credit_spend",
+                amount=credit_amt,
+                credits_used=months,
+                subscriber_id=sub_id,
+                userid=uid_clean,
+                customer_name=f"{sub.get('firstname', '')} {sub.get('lastname', '')}".strip(),
+                months=months,
+                connections=int(sub.get("connections") or 1),
+                method="XUI Sync",
+                source="bulk_extend",
+                notes=f"Bulk extend +{label} ({new_expiry_str})",
+            )
+
+        selected_paid_subs.append((sub, uid_key, sub_id, True, new_expiry_str))
         suffix = f" ({updated_rows} shared rows)" if updated_rows > 1 else ""
         succeeded.append(f"{uid_clean or sub['firstname']} -> {new_expiry_str}{suffix}")
+
+    if should_log_rev:
+        for item in selected_paid_subs:
+            if len(item) == 3:
+                sub, uid_key, sub_id = item
+                if uid_key not in succeeded_userids:
+                    continue
+                exp_note = ""
+            else:
+                sub, uid_key, sub_id, _, exp_note = item
+            conns = int(sub.get("connections") or 1)
+            pay_amt = default_price_for_plan(cfg, months, conns)
+            if pay_amt > 0:
+                record_finance_entry(
+                    conn,
+                    entry_type="revenue",
+                    amount=pay_amt,
+                    subscriber_id=sub_id,
+                    userid=(sub.get("userid") or "").strip(),
+                    customer_name=f"{sub.get('firstname', '')} {sub.get('lastname', '')}".strip(),
+                    months=months,
+                    connections=conns,
+                    method="Bulk Extend",
+                    source="bulk_extend",
+                    notes=f"Bulk extend +{label}" + (f" ({exp_note})" if exp_note else ""),
+                )
 
     if succeeded:
         log_event(
@@ -1244,6 +1761,7 @@ def xui_extend_week():
             return redirect(url_for("index"))
 
         succeeded = []
+        succeeded_users = []
         skipped = []
         failed = []
 
@@ -1251,6 +1769,7 @@ def xui_extend_week():
             try:
                 line_id, new_xui_exp, pkg_id, pkg_name = client.extend_line(uname, months, datetime.now())
                 succeeded.append(f"{uname} (-> {new_xui_exp.split()[0]})")
+                succeeded_users.append((uname, new_xui_exp.split()[0]))
             except Exception as e:
                 msg = str(e)
                 if "already active" in msg.lower():
@@ -1259,6 +1778,22 @@ def xui_extend_week():
                     failed.append(f"{uname}: {msg}")
 
         remaining = available_credits - (len(succeeded) * months)
+        if succeeded_users:
+            cfg = get_finance_config(conn)
+            credit_amt = round(months * cfg["credit_cost"], 2)
+            for uname, exp_short in succeeded_users:
+                record_finance_entry(
+                    conn,
+                    entry_type="credit_spend",
+                    amount=credit_amt,
+                    credits_used=months,
+                    userid=uname,
+                    months=months,
+                    connections=1,
+                    method="XUI Sync",
+                    source="xui_extend_week",
+                    notes=f"Expiring 7d XUI extend +{months}M (-> {exp_short})",
+                )
         if succeeded:
             log_event(
                 "Renewal / XUI",
@@ -2019,6 +2554,177 @@ def telegram_messages():
         "warning": "",
         "checked_at": datetime.now().strftime("%I:%M:%S %p").lstrip("0"),
     })
+
+
+@app.route("/finance/summary", methods=["GET"])
+def finance_summary():
+    """Return monthly revenue vs XUI credit spend summary, run-rate, and recent ledger entries (admin only)."""
+    filter_month = (request.args.get("month") or "").strip()
+    filter_type = (request.args.get("type") or "all").strip().lower()
+    try:
+        months_back = max(1, min(24, int(request.args.get("months_back", 6))))
+    except (TypeError, ValueError):
+        months_back = 6
+
+    conn = get_db_connection()
+    try:
+        data = build_finance_summary(
+            conn,
+            months_back=months_back,
+            filter_month=filter_month,
+            filter_type=filter_type,
+        )
+        return jsonify(data)
+    finally:
+        conn.close()
+
+
+@app.route("/finance/entry", methods=["POST"])
+def finance_add_entry():
+    """Record a manual revenue payment or XUI credit spend entry (admin only)."""
+    payload = request.get_json(silent=True) or request.form
+    entry_type = (payload.get("entry_type") or "revenue").strip().lower()
+    if entry_type not in ("revenue", "credit_spend"):
+        return jsonify({"error": "Invalid entry_type; expected 'revenue' or 'credit_spend'."}), 400
+
+    raw_date = (payload.get("entry_date") or "").strip()
+    if raw_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", raw_date):
+        return jsonify({"error": "entry_date must be YYYY-MM-DD."}), 400
+    entry_date_str = raw_date or date.today().isoformat()
+
+    try:
+        months = max(1, int(payload.get("months") or 1))
+    except (TypeError, ValueError):
+        months = 1
+    try:
+        connections = max(1, int(payload.get("connections") or 1))
+    except (TypeError, ValueError):
+        connections = 1
+
+    sub_id_raw = payload.get("subscriber_id")
+    subscriber_id = None
+    if sub_id_raw not in (None, ""):
+        try:
+            subscriber_id = int(sub_id_raw)
+        except (TypeError, ValueError):
+            subscriber_id = None
+
+    userid = (payload.get("userid") or "").strip()[:64]
+    customer_name = (payload.get("customer_name") or "").strip()[:120]
+    method = (payload.get("method") or ("XUI Sync" if entry_type == "credit_spend" else "PayPal")).strip()[:32]
+    notes = (payload.get("notes") or "").strip()[:255]
+
+    conn = get_db_connection()
+    try:
+        cfg = get_finance_config(conn)
+        if subscriber_id and (not customer_name or not userid):
+            cur = conn.cursor(dictionary=True)
+            cur.execute(f"SELECT firstname, lastname, userid, connections FROM {TABLE} WHERE id=%s", (subscriber_id,))
+            sub_row = cur.fetchone()
+            cur.close()
+            if sub_row:
+                if not customer_name:
+                    customer_name = f"{sub_row.get('firstname', '')} {sub_row.get('lastname', '')}".strip()
+                if not userid:
+                    userid = (sub_row.get("userid") or "").strip()
+                if payload.get("connections") in (None, ""):
+                    connections = int(sub_row.get("connections") or 1)
+
+        if entry_type == "credit_spend":
+            credits_used = _parse_money(payload.get("credits_used"), float(months))
+            default_amt = round(credits_used * cfg["credit_cost"], 2)
+            amount = _parse_money(payload.get("amount"), default_amt) if payload.get("amount") not in (None, "") else default_amt
+        else:
+            credits_used = 0.0
+            default_amt = default_price_for_plan(cfg, months, connections)
+            amount = _parse_money(payload.get("amount"), default_amt) if payload.get("amount") not in (None, "") else default_amt
+
+        if amount <= 0 and credits_used <= 0:
+            return jsonify({"error": "Amount or credits must be greater than zero."}), 400
+
+        record_finance_entry(
+            conn,
+            entry_type=entry_type,
+            amount=amount,
+            credits_used=credits_used,
+            entry_date=entry_date_str,
+            subscriber_id=subscriber_id,
+            userid=userid,
+            customer_name=customer_name,
+            months=months,
+            connections=connections,
+            method=method,
+            source="manual",
+            notes=notes,
+        )
+        log_event(
+            "System / Auth",
+            "Recorded Finance Entry",
+            f"{entry_type}: {cfg['currency']} {amount:.2f}"
+            + (f" ({credits_used:g} cr)" if credits_used else "")
+            + (f" — {customer_name or userid}" if (customer_name or userid) else ""),
+            conn=conn,
+        )
+        return jsonify({"ok": True})
+    finally:
+        conn.close()
+
+
+@app.route("/finance/entry/<int:entry_id>/delete", methods=["POST"])
+def finance_delete_entry(entry_id):
+    """Delete a ledger entry by ID (admin only)."""
+    conn = get_db_connection()
+    try:
+        ensure_finance_ledger_table(conn)
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT id, entry_type, amount, credits_used, customer_name, userid FROM finance_ledger WHERE id=%s", (entry_id,))
+        row = cur.fetchone()
+        if not row:
+            cur.close()
+            return jsonify({"error": "Entry not found."}), 404
+        cur.execute("DELETE FROM finance_ledger WHERE id=%s", (entry_id,))
+        conn.commit()
+        cur.close()
+        log_event(
+            "System / Auth",
+            "Deleted Finance Entry",
+            f"#{entry_id} ({row.get('entry_type')}: {row.get('amount')}, {row.get('customer_name') or row.get('userid') or 'unassigned'})",
+            conn=conn,
+        )
+        return jsonify({"ok": True})
+    finally:
+        conn.close()
+
+
+@app.route("/finance/settings", methods=["POST"])
+def finance_save_settings():
+    """Save default plan rates, credit unit cost, and auto-log toggle (admin only)."""
+    payload = request.get_json(silent=True) or request.form
+    currency = (payload.get("currency") or "CAD").strip().upper()
+    if currency not in ("CAD", "USD", "EUR", "GBP"):
+        currency = "CAD"
+
+    auto_raw = payload.get("auto_log_revenue")
+    if isinstance(auto_raw, bool):
+        auto_str = "true" if auto_raw else "false"
+    else:
+        auto_str = "true" if str(auto_raw or "").strip().lower() in ("1", "true", "yes", "on") else "false"
+
+    conn = get_db_connection()
+    try:
+        set_setting(conn, "finance_currency", currency)
+        set_setting(conn, "finance_credit_cost", f"{_parse_money(payload.get('credit_cost'), FINANCE_DEFAULTS['credit_cost']):.2f}")
+        set_setting(conn, "finance_price_1m_1", f"{_parse_money(payload.get('price_1m_1'), FINANCE_DEFAULTS['price_1m_1']):.2f}")
+        set_setting(conn, "finance_price_1m_multi", f"{_parse_money(payload.get('price_1m_multi'), FINANCE_DEFAULTS['price_1m_multi']):.2f}")
+        set_setting(conn, "finance_price_3m_1", f"{_parse_money(payload.get('price_3m_1'), FINANCE_DEFAULTS['price_3m_1']):.2f}")
+        set_setting(conn, "finance_price_3m_multi", f"{_parse_money(payload.get('price_3m_multi'), FINANCE_DEFAULTS['price_3m_multi']):.2f}")
+        set_setting(conn, "finance_price_12m_1", f"{_parse_money(payload.get('price_12m_1'), FINANCE_DEFAULTS['price_12m_1']):.2f}")
+        set_setting(conn, "finance_price_12m_multi", f"{_parse_money(payload.get('price_12m_multi'), FINANCE_DEFAULTS['price_12m_multi']):.2f}")
+        set_setting(conn, "finance_auto_log_revenue", auto_str)
+        log_event("System / Auth", "Updated Finance Settings", f"Currency {currency}, credit cost {_parse_money(payload.get('credit_cost'), FINANCE_DEFAULTS['credit_cost']):.2f}, auto_log={auto_str}", conn=conn)
+        return jsonify({"ok": True, "config": get_finance_config(conn)})
+    finally:
+        conn.close()
 
 
 @app.route("/healthz", methods=["GET"])
