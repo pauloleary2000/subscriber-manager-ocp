@@ -75,6 +75,7 @@ ADMIN_ONLY_ENDPOINTS = {
     "xui_expiring_week",
     "xui_stale_accounts",
     "xui_stale_mark_notified",
+    "xui_stale_line_action",
     "xui_extend_week",
     "backup_database",
     "restore_database",
@@ -1711,6 +1712,90 @@ def xui_stale_mark_notified():
             "delete_after": delete_after,
             "count": len(usernames),
         })
+    finally:
+        conn.close()
+
+
+
+@app.route("/xui/stale-accounts/action", methods=["POST"])
+def xui_stale_line_action():
+    """
+    Disable or permanently delete selected stale XUI lines.
+    Body JSON: { "action": "disable"|"delete", "usernames": ["uid1", ...] }
+    """
+    if "user" not in session:
+        return jsonify({"error": "Not authenticated"}), 401
+
+    payload = request.get_json(silent=True) or {}
+    action = (payload.get("action") or "").strip().lower()
+    if action not in ("disable", "delete"):
+        return jsonify({"error": "action must be 'disable' or 'delete'."}), 400
+
+    usernames = payload.get("usernames") or []
+    if isinstance(usernames, str):
+        usernames = [usernames]
+    usernames = [str(u).strip() for u in usernames if str(u).strip()]
+    # Deduplicate preserve order
+    seen = set()
+    unique = []
+    for u in usernames:
+        key = u.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(u)
+    if not unique:
+        return jsonify({"error": "No usernames provided."}), 400
+
+    conn = get_db_connection()
+    try:
+        xui_enabled = get_setting(conn, "xui_enabled", os.getenv("XUI_ENABLED", "true")) == "true"
+        if not xui_enabled:
+            return jsonify({"error": "XUI sync is currently disabled."}), 400
+
+        client = get_verified_xui_client(conn)
+        succeeded = []
+        failed = []
+        for uname in unique:
+            try:
+                if action == "disable":
+                    client.disable_line(username=uname)
+                else:
+                    client.delete_line(username=uname)
+                succeeded.append(uname)
+            except Exception as e:
+                failed.append({"username": uname, "error": str(e)})
+
+        # Clean notice map for deleted lines; keep for disabled
+        if action == "delete" and succeeded:
+            notice_map = _load_stale_notice_map(conn)
+            for uname in succeeded:
+                notice_map.pop(uname.lower(), None)
+            _save_stale_notice_map(conn, notice_map)
+
+        label = "Disabled" if action == "disable" else "Deleted"
+        log_event(
+            "Renewal / XUI",
+            f"{label} Stale XUI Line(s)",
+            f"{label} {len(succeeded)} line(s)"
+            + (f", {len(failed)} failed" if failed else "")
+            + ": "
+            + ", ".join(succeeded[:12])
+            + ("..." if len(succeeded) > 12 else ""),
+            conn=conn,
+        )
+        return jsonify({
+            "ok": True,
+            "action": action,
+            "succeeded": succeeded,
+            "failed": failed,
+            "success_count": len(succeeded),
+            "fail_count": len(failed),
+        })
+    except XUIClientError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Unexpected XUI error: {e}"}), 500
     finally:
         conn.close()
 

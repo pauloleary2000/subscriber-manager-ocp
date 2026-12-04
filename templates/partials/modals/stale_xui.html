@@ -6,7 +6,7 @@
         <div class="px-6 py-4 border-b border-slate-200 flex flex-wrap items-start justify-between gap-3">
             <div>
                 <h3 class="text-lg font-bold text-slate-900">Expired XUI Accounts</h3>
-                <p class="text-sm text-slate-500">XUI lines expired for a long time, with attached local subscribers — warn them before deletion.</p>
+                <p class="text-sm text-slate-500">XUI lines expired for a long time — warn users, then disable or permanently delete lines in XUI.</p>
             </div>
             <button type="button" onclick="closeStaleXuiModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
         </div>
@@ -55,11 +55,19 @@
                 Selected: <span id="staleSelectedCount" class="font-semibold">0</span> ·
                 Warning: account deleted in <span id="staleNoticeDaysLabel">14</span> days if not renewed
             </p>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2 justify-end">
                 <button type="button" onclick="closeStaleXuiModal()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 rounded-lg text-sm">Close</button>
                 <button type="button" id="staleNotifySelectedBtn" onclick="notifySelectedStaleAccounts()"
                         class="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white rounded-lg text-sm font-semibold" disabled>
                     Email Selected Users
+                </button>
+                <button type="button" id="staleDisableSelectedBtn" onclick="staleBulkLineAction('disable')"
+                        class="px-4 py-2 bg-slate-700 hover:bg-slate-800 disabled:opacity-40 text-white rounded-lg text-sm font-semibold" disabled>
+                    Disable Selected
+                </button>
+                <button type="button" id="staleDeleteSelectedBtn" onclick="staleBulkLineAction('delete')"
+                        class="px-4 py-2 bg-rose-700 hover:bg-rose-800 disabled:opacity-40 text-white rounded-lg text-sm font-semibold" disabled>
+                    Delete Selected
                 </button>
             </div>
         </div>

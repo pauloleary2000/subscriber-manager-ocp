@@ -112,12 +112,26 @@ function renderStaleXuiTable() {
             <td class="p-3 space-y-0.5">${localHtml}</td>
             <td class="p-3">${noticeHtml}</td>
             <td class="p-3 text-right whitespace-nowrap">
-                <button type="button"
-                        onclick="notifyStaleAccount(${idx})"
-                        title="${canEmail ? "Open Gmail deletion warning" : "Enter a one-time email for this warning"}"
-                        class="px-2.5 py-1.5 text-xs font-semibold rounded-lg ${canEmail ? "bg-amber-600 hover:bg-amber-700 text-white" : "bg-white border border-amber-500 text-amber-800 hover:bg-amber-50"}">
-                    ${canEmail ? "Email users" : "Enter email"}
-                </button>
+                <div class="inline-flex flex-wrap justify-end gap-1">
+                    <button type="button"
+                            onclick="notifyStaleAccount(${idx})"
+                            title="${canEmail ? "Open Gmail deletion warning" : "Enter a one-time email for this warning"}"
+                            class="px-2.5 py-1.5 text-xs font-semibold rounded-lg ${canEmail ? "bg-amber-600 hover:bg-amber-700 text-white" : "bg-white border border-amber-500 text-amber-800 hover:bg-amber-50"}">
+                        ${canEmail ? "Email" : "Enter email"}
+                    </button>
+                    <button type="button"
+                            onclick="staleLineAction('disable', ${idx})"
+                            title="Disable this XUI line"
+                            class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-700 hover:bg-slate-800 text-white">
+                        Disable
+                    </button>
+                    <button type="button"
+                            onclick="staleLineAction('delete', ${idx})"
+                            title="Permanently delete this XUI line"
+                            class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-rose-700 hover:bg-rose-800 text-white">
+                        Delete
+                    </button>
+                </div>
             </td>
         `;
         tbody.appendChild(tr);
@@ -132,7 +146,11 @@ function toggleAllStale(master) {
 function updateStaleSelection() {
     const count = document.querySelectorAll(".stale-acct-cb:checked").length;
     document.getElementById("staleSelectedCount").textContent = String(count);
-    document.getElementById("staleNotifySelectedBtn").disabled = count === 0;
+    const disabled = count === 0;
+    ["staleNotifySelectedBtn", "staleDisableSelectedBtn", "staleDeleteSelectedBtn"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = disabled;
+    });
 }
 
 function buildStaleWarningEmail(sub, acct) {
@@ -413,4 +431,82 @@ async function notifySelectedStaleAccounts() {
 
     markStaleNotified(accts.map(a => a.username)).then(() => loadStaleXuiData());
 }
+
+function selectedStaleUsernames() {
+    return [...document.querySelectorAll(".stale-acct-cb:checked")]
+        .map((cb) => {
+            const idx = Number(cb.dataset.idx);
+            const acct = staleAccountsCache[idx];
+            return acct && acct.username ? acct.username : "";
+        })
+        .filter(Boolean);
+}
+
+function staleLineAction(action, idx) {
+    const acct = staleAccountsCache[idx];
+    if (!acct || !acct.username) return;
+    const uname = acct.username;
+    if (action === "disable") {
+        if (!window.confirm("Disable XUI line '" + uname + "'?\n\nThe line stays in XUI but cannot log in.")) return;
+    } else if (action === "delete") {
+        if (!window.confirm("PERMANENTLY DELETE XUI line '" + uname + "'?\n\nThis cannot be undone.")) return;
+    } else {
+        return;
+    }
+    runStaleLineActions(action, [uname]);
+}
+
+function staleBulkLineAction(action) {
+    const usernames = selectedStaleUsernames();
+    if (!usernames.length) {
+        alert("Select at least one XUI account.");
+        return;
+    }
+    if (action === "disable") {
+        if (!window.confirm("Disable " + usernames.length + " selected XUI line(s)?\n\nThey will remain in XUI but cannot log in.")) return;
+    } else if (action === "delete") {
+        if (!window.confirm("PERMANENTLY DELETE " + usernames.length + " selected XUI line(s)?\n\nThis cannot be undone.")) return;
+    } else {
+        return;
+    }
+    runStaleLineActions(action, usernames);
+}
+
+function runStaleLineActions(action, usernames) {
+    const statusEl = document.getElementById("staleXuiStatus");
+    const label = action === "delete" ? "Deleting" : "Disabling";
+    if (statusEl) {
+        statusEl.classList.remove("hidden");
+        statusEl.className = "px-6 py-3 text-center text-sm text-slate-600";
+        statusEl.textContent = label + " " + usernames.length + " XUI line(s)...";
+    }
+    fetch("/xui/stale-accounts/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action, usernames }),
+    })
+        .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || data.error) {
+                alert(data.error || ("Failed to " + action + " XUI line(s)."));
+                if (statusEl) statusEl.classList.add("hidden");
+                return;
+            }
+            const okCount = data.success_count || 0;
+            const failCount = data.fail_count || 0;
+            let msg = (action === "delete" ? "Deleted" : "Disabled") + " " + okCount + " line(s).";
+            if (failCount) {
+                const details = (data.failed || []).map((f) => f.username + ": " + f.error).join("\n");
+                msg += "\n\n" + failCount + " failed:\n" + details;
+            }
+            alert(msg);
+            loadStaleXuiData();
+        })
+        .catch(() => {
+            alert("Network error while updating XUI lines.");
+            if (statusEl) statusEl.classList.add("hidden");
+        });
+}
+
 </script>

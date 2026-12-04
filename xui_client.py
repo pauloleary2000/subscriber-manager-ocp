@@ -8,6 +8,7 @@ Provides session-authenticated helpers to:
 - Query live reseller credit balances (`owner_credits`).
 - List XUI lines expiring within a configurable window (excluding trial/disabled lines).
 - List long-expired lines for cleanup / deletion-warning workflows.
+- Disable or permanently delete XUI lines via reseller API.
 - Safely extend existing lines while preserving package tier (Clean/Adult, VOD/No-VOD, MAG)
   and bouquet assignments.
 """
@@ -466,6 +467,71 @@ class XUIClient:
                 continue
 
         raise XUIClientError(f"Could not find line '{username}' in XUI (or session expired).")
+
+
+    def _line_admin_action(self, sub, username=None, line_id=None):
+        """
+        Call XUI reseller line admin API:
+          GET /api?action=line&sub=<disable|delete>&user_id=<id>
+        """
+        sub = (sub or "").strip().lower()
+        if sub not in ("disable", "delete"):
+            raise XUIClientError(f"Unsupported line action '{sub}'.")
+
+        line_id = str(line_id or "").strip()
+        username = (username or "").strip()
+        if not line_id:
+            if not username:
+                raise XUIClientError("username or line_id is required.")
+            line_id = self.find_line_id(username)
+        if not line_id.isdigit():
+            raise XUIClientError(f"Invalid XUI line id '{line_id}'.")
+
+        self.verify_session()
+        ajax_headers = {
+            "X-Requested-With": "XMLHttpRequest",
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+            "Referer": f"{self.base_url}/lines?order=0&dir=desc",
+        }
+        params = {
+            "action": "line",
+            "sub": sub,
+            "user_id": line_id,
+        }
+        resp = self.session.get(
+            f"{self.base_url}/api",
+            params=params,
+            headers=ajax_headers,
+            timeout=20,
+        )
+        if "/login" in (resp.url or "") or 'name="password"' in (resp.text or ""):
+            raise XUIClientError("XUI session expired during line action. Sign in again.")
+        if resp.status_code >= 400:
+            raise XUIClientError(f"XUI {sub} failed (HTTP {resp.status_code}).")
+
+        body = (resp.text or "").strip()
+        # Panels vary: JSON ok/true, empty 200, or HTML snippet.
+        lowered = body.lower()
+        if any(tok in lowered for tok in ("error", "denied", "forbidden", "not allowed", "failed")):
+            # Avoid false positives on empty/simple responses
+            if len(body) > 8 and "success" not in lowered and '"ok"' not in lowered:
+                raise XUIClientError(f"XUI {sub} rejected: {body[:180]}")
+
+        return {
+            "ok": True,
+            "action": sub,
+            "line_id": line_id,
+            "username": username,
+            "raw": body[:500],
+        }
+
+    def disable_line(self, username=None, line_id=None):
+        """Disable an XUI line (soft remove — account retained but blocked)."""
+        return self._line_admin_action("disable", username=username, line_id=line_id)
+
+    def delete_line(self, username=None, line_id=None):
+        """Permanently delete an XUI line."""
+        return self._line_admin_action("delete", username=username, line_id=line_id)
 
     def get_line_form_defaults(self, line_id):
         """Scrape existing form values and selected bouquets from `/line?id=<line_id>`."""
