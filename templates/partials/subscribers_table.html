@@ -1,0 +1,152 @@
+{# partial: partials/subscribers_table.html (extracted from index.html) #}
+    <!-- Subscribers Table -->
+    <div class="bg-white rounded-xl shadow-sm overflow-x-auto border border-slate-200">
+        <table id="subscribersTable" class="w-full text-left border-collapse">
+            <thead>
+                <tr class="bg-slate-50 border-b border-slate-200 text-xs text-slate-600 uppercase select-none">
+                    <th onclick="sortTable(this, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">First Name <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(this, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">Last Name <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(this, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">User ID <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(this, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">Email <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(this, 'number')" class="p-4 text-center cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center justify-center gap-1">Conn <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th onclick="sortTable(this, 'date')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">Expiry Date <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th class="p-4">Quick Extend</th>
+                    <th onclick="sortTable(this, 'string')" class="p-4 cursor-pointer hover:bg-slate-100 transition group">
+                        <div class="flex items-center gap-1">Notes <span class="sort-icon text-slate-400">↕</span></div>
+                    </th>
+                    <th class="p-4 text-right" style=\"position:sticky;right:0;z-index:10;background:#f8fafc;box-shadow:-4px 0 6px -2px rgba(0,0,0,0.06);\">Actions</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200 text-sm">
+                {% for sub in subscribers %}
+                <tr class="hover:bg-slate-50">
+                    <td data-sort="{{ sub.firstname | lower }}" class="p-4 font-medium text-slate-900">{{ sub.firstname }}</td>
+                    <td data-sort="{{ sub.lastname | lower }}" class="p-4 font-medium text-slate-900">{{ sub.lastname }}</td>
+                    <td data-sort="{{ (sub.userid or '') | lower }}" class="p-4 font-mono text-xs text-slate-700">{{ sub.userid or '—' }}</td>
+                    <td data-sort="{{ (sub.email or '') | lower }}" class="p-4 text-slate-600">{{ sub.email or '—' }}</td>
+                    <td data-sort="{{ sub.connections }}" class="p-4 text-center">
+                        <span class="px-2.5 py-0.5 bg-blue-100 text-blue-800 rounded-full text-xs font-semibold">
+                            {{ sub.connections }}
+                        </span>
+                    </td>
+                    <td data-sort="{{ sub.parsed_date.isoformat() if sub.parsed_date else '' }}" class="p-4 whitespace-nowrap">
+                        {% if sub.expiry_status == 'expired' %}
+                            <span class="px-2 py-1 rounded text-xs font-semibold bg-rose-100 text-rose-800">
+                                {{ sub.expirydate }}
+                            </span>
+                        {% elif sub.expiry_status == 'expiring_month' %}
+                            <span class="px-2 py-1 rounded text-xs font-semibold bg-amber-100 text-amber-800">
+                                {{ sub.expirydate }}
+                            </span>
+                        {% elif sub.expiry_status == 'active' %}
+                            <span class="px-2 py-1 rounded text-xs font-semibold bg-emerald-100 text-emerald-800">
+                                {{ sub.expirydate }}
+                            </span>
+                        {% else %}
+                            <span class="px-2 py-1 rounded text-xs font-medium bg-slate-100 text-slate-600">
+                                {{ sub.expirydate or '—' }}
+                            </span>
+                        {% endif %}
+                    </td>
+                    <td class="p-4 whitespace-nowrap">
+                        {% if is_admin %}
+                        <div class="inline-flex rounded-md shadow-xs" role="group">
+                            {% for m, label in [(1, '+1M'), (3, '+3M'), (12, '+1Y')] %}
+                            <form method="POST" action="/extend/{{ sub.id }}" class="inline" autocomplete="off">
+                                <input type="hidden" name="months" value="{{ m }}">
+                                <input type="hidden" name="filter" value="{{ active_filter }}">
+                                <input type="hidden" name="search" value="{{ search }}">
+                                <button type="submit"
+                                        title="Extend {{ sub.firstname }} {{ sub.lastname }} by {{ label }}"
+                                        class="px-2 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white transition {{ 'rounded-l-md' if loop.first else '' }} {{ 'rounded-r-md' if loop.last else '-ml-px' }}">
+                                    {{ label }}
+                                </button>
+                            </form>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <span class="text-xs text-slate-400">—</span>
+                        {% endif %}
+                    </td>
+                    <td data-sort="{{ (sub.notes or '') | lower }}" class="p-4 text-slate-600 max-w-xs truncate" title="{{ sub.notes or '' }}">
+                        {{ sub.notes or '—' }}
+                    </td>
+                    <td class="px-2.5 py-2 text-right whitespace-nowrap" style="position:sticky;right:0;z-index:5;background:#ffffff;box-shadow:-4px 0 6px -2px rgba(0,0,0,0.06);">
+                        <div class="inline-grid grid-cols-2 gap-1 w-[7.5rem]">
+                            {% if sub.has_valid_email %}
+                            <button type="button"
+                                    onclick="openWelcomeModal(this)"
+                                    data-firstname="{{ sub.firstname or '' }}"
+                                    data-lastname="{{ sub.lastname or '' }}"
+                                    data-email="{{ sub.email or '' }}"
+                                    data-userid="{{ sub.userid or '' }}"
+                                    data-expirydate="{{ sub.expirydate or '' }}"
+                                    data-connections="{{ sub.connections or 1 }}"
+                                    title="Send welcome & setup email to {{ sub.email }}"
+                                    class="w-full px-1.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold rounded text-center transition cursor-pointer">
+                                Welcome
+                            </button>
+                            <button type="button"
+                                    onclick="openSingleEmailModal(this)"
+                                    data-firstname="{{ sub.firstname or '' }}"
+                                    data-lastname="{{ sub.lastname or '' }}"
+                                    data-email="{{ sub.email or '' }}"
+                                    data-userid="{{ sub.userid or '' }}"
+                                    data-expirydate="{{ sub.expirydate or '' }}"
+                                    data-connections="{{ sub.connections or 1 }}"
+                                    title="Send renewal email to {{ sub.email }}"
+                                    class="w-full px-1.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold rounded text-center transition cursor-pointer">
+                                Email
+                            </button>
+                            {% else %}
+                            <span class="px-1.5 py-1 bg-slate-100 text-slate-400 text-[11px] font-medium rounded text-center select-none" title="No valid email">Welcome</span>
+                            <span class="px-1.5 py-1 bg-slate-100 text-slate-400 text-[11px] font-medium rounded text-center select-none" title="No valid email">Email</span>
+                            {% endif %}
+                            <button type="button"
+                                    onclick="openEditModal(this)"
+                                    data-id="{{ sub.id }}"
+                                    data-firstname="{{ sub.firstname or '' }}"
+                                    data-lastname="{{ sub.lastname or '' }}"
+                                    data-email="{{ sub.email or '' }}"
+                                    data-userid="{{ sub.userid or '' }}"
+                                    data-expirydate="{{ sub.expirydate or '' }}"
+                                    data-connections="{{ sub.connections or 1 }}"
+                                    data-notes="{{ sub.notes or '' }}"
+                                    class="w-full px-1.5 py-1 bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold rounded text-center transition cursor-pointer">
+                                Edit
+                            </button>
+                            {% if is_admin %}
+                            <form method="POST" action="/delete/{{ sub.id }}" class="w-full m-0"
+                                  onsubmit="return confirm('Delete subscriber {{ sub.firstname }} {{ sub.lastname }}?');" autocomplete="off">
+                                <button type="submit"
+                                        class="w-full px-1.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold rounded text-center transition cursor-pointer">
+                                    Delete
+                                </button>
+                            </form>
+                            {% else %}
+                            <span class="w-full px-1.5 py-1 bg-slate-100 text-slate-400 text-[11px] font-medium rounded text-center select-none" title="Delete requires admin">Delete</span>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="10" class="p-8 text-center text-slate-500">No subscribers match the selected filter.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>

@@ -1,0 +1,190 @@
+{# partial: partials/modals/bulk_extend.html (extracted from index.html) #}
+<!-- Bulk Extend Expiring This Month Modal -->
+<div id="bulkExtendModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-4xl w-full p-6 shadow-xl flex flex-col max-h-[90vh]">
+        <div class="flex justify-between items-center mb-3">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Bulk Extend Expired &amp; Expiring Accounts ({{ current_month_label }})</h3>
+                <p class="text-xs text-slate-500">Trial accounts are excluded. Expand shared User IDs to select only the person(s) who paid — XUI extends the line once per User ID.</p>
+            </div>
+            <button type="button" onclick="closeBulkExtendModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+        </div>
+
+        {% if bulk_extend_candidates %}
+        <form method="POST" action="/bulk-extend" class="flex flex-col flex-1 overflow-hidden space-y-4" autocomplete="off">
+            <input type="hidden" name="filter" value="{{ active_filter }}">
+            <input type="hidden" name="search" value="{{ search }}">
+
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="toggleAllBulkChecks(true)" class="text-xs font-medium px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100">Select All</button>
+                    <button type="button" onclick="toggleAllBulkChecks(false)" class="text-xs font-medium px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100">Deselect All</button>
+                    <span id="bulkSelectedCount" class="text-xs font-semibold text-indigo-700 ml-2">{{ bulk_extend_total_people }} selected</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label for="bulkMonths" class="text-xs font-semibold text-slate-600 uppercase">Extend By:</label>
+                    <select id="bulkMonths" name="months" class="border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white font-medium">
+                        <option value="1" selected>+1 Month</option>
+                        <option value="3">+3 Months</option>
+                        <option value="12">+1 Year (12 Months)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-200 flex-1">
+                {% for g in bulk_extend_candidates %}
+                    {% if not g.is_shared %}
+                        {% set s = g.members[0] %}
+                        <label class="flex items-center justify-between p-3 hover:bg-slate-50 cursor-pointer gap-4">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <input type="checkbox" name="sub_ids" value="{{ s.id }}" checked onchange="updateBulkCount()" class="bulk-sub-checkbox w-4 h-4 text-indigo-600 rounded border-slate-300">
+                                <div class="min-w-0">
+                                    <div class="text-sm font-semibold text-slate-900">
+                                        {{ s.lastname }}, {{ s.firstname }}
+                                        <span class="font-mono text-xs font-normal text-slate-500 ml-1.5">({{ s.userid or 'no userid' }})</span>
+                                    </div>
+                                    {% if s.notes %}
+                                    <div class="text-xs text-slate-500">{{ s.notes }}</div>
+                                    {% endif %}
+                                </div>
+                            </div>
+                            <span class="text-xs font-medium {{ 'bg-red-100 text-red-800' if s.expiry_status == 'expired' else 'bg-amber-100 text-amber-800' }} px-2.5 py-1 rounded-full whitespace-nowrap">
+                                {{ 'Expired' if s.expiry_status == 'expired' else 'Exp' }}: {{ s.expirydate }}
+                            </span>
+                        </label>
+                    {% else %}
+                        <div class="bg-amber-50/40">
+                            <div class="flex items-center justify-between p-3 hover:bg-amber-50 gap-4">
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <input type="checkbox" id="grp-chk-{{ loop.index }}" onchange="toggleSharedGroup('{{ loop.index }}', this.checked)" class="shared-group-master w-4 h-4 text-indigo-600 rounded border-slate-300" data-group="{{ loop.index }}">
+                                    <button type="button" onclick="toggleSharedDrawer('{{ loop.index }}')" class="flex items-center gap-2 text-left min-w-0">
+                                        <span id="grp-arrow-{{ loop.index }}" class="text-slate-600 font-mono text-xs w-4 inline-block">&#9662;</span>
+                                        <div>
+                                            <div class="text-sm font-semibold text-slate-900 flex flex-wrap items-center gap-2">
+                                                <span>{{ g.members | map(attribute='lastname') | unique | join(' / ') }}</span>
+                                                <span class="font-mono text-xs font-normal text-slate-600">({{ g.userid }})</span>
+                                                <span class="text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 rounded-full">
+                                                    Shared Account ({{ g.shared_count }} people) — select who paid
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </button>
+                                </div>
+                                <button type="button" onclick="toggleSharedDrawer('{{ loop.index }}')" class="text-xs font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap">
+                                    Show / Hide Members
+                                </button>
+                            </div>
+
+                            <div id="grp-drawer-{{ loop.index }}" class="pl-10 pr-4 pb-3 space-y-1.5 border-t border-amber-200/70 bg-white/70 pt-2">
+                                {% for m in g.members %}
+                                <label class="flex items-center justify-between p-2 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50/40 cursor-pointer gap-4">
+                                    <div class="flex items-center gap-3 min-w-0">
+                                        <input type="checkbox" name="sub_ids" value="{{ m.id }}"
+                                               {{ 'checked' if m.expiry_status in ('expiring_month', 'expired') else '' }}
+                                               data-group="{{ loop.index }}"
+                                               onchange="syncGroupMaster('{{ loop.index }}'); updateBulkCount();"
+                                               class="bulk-sub-checkbox grp-member-{{ loop.index }} w-4 h-4 text-indigo-600 rounded border-slate-300">
+                                        <div class="min-w-0">
+                                            <div class="text-sm font-medium text-slate-900">
+                                                {{ m.lastname }}, {{ m.firstname }}
+                                            </div>
+                                            {% if m.notes %}
+                                            <div class="text-xs text-slate-500">{{ m.notes }}</div>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                    <span class="text-xs font-medium {{ 'bg-red-100 text-red-800' if m.expiry_status == 'expired' else ('bg-amber-100 text-amber-800' if m.expiry_status == 'expiring_month' else 'bg-emerald-100 text-emerald-800') }} px-2.5 py-1 rounded-full whitespace-nowrap">
+                                        {{ 'Expired' if m.expiry_status == 'expired' else ('Exp' if m.expiry_status == 'expiring_month' else 'Active') }}: {{ m.expirydate }}
+                                    </span>
+                                </label>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                <div class="flex flex-col gap-1">
+                    <span class="text-xs text-slate-500">
+                        XUI Sync is <strong>{{ 'ON (will deduct credits in XUI)' if xui_enabled and xui_phpsessid else 'OFF (local DB only)' }}</strong>
+                    </span>
+                    <input type="hidden" name="record_payment_present" value="1">
+                    <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                        <input type="checkbox" name="record_payment" value="1"
+                               {{ 'checked' if (not finance_config) or finance_config.auto_log_revenue else '' }}
+                               class="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300">
+                        <span>Log revenue per selected subscriber (default plan rate)</span>
+                    </label>
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeBulkExtendModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm">Cancel</button>
+                    <button type="submit" id="bulkSubmitBtn" class="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-semibold">
+                        Confirm &amp; Extend ({{ bulk_extend_total_people }})
+                    </button>
+                </div>
+            </div>
+        </form>
+        {% else %}
+        <div class="p-6 text-center text-sm text-slate-600 bg-slate-50 rounded-lg border border-slate-200 my-2">
+            No expired or expiring non-trial accounts found through the end of {{ current_month_label }}.
+        </div>
+        <div class="flex justify-end pt-2">
+            <button type="button" onclick="closeBulkExtendModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm">Close</button>
+        </div>
+        {% endif %}
+    </div>
+</div>
+<script>
+    function toggleSharedDrawer(groupIdx) {
+        const drawer = document.getElementById("grp-drawer-" + groupIdx);
+        const arrow = document.getElementById("grp-arrow-" + groupIdx);
+        if (!drawer) return;
+        const hidden = drawer.classList.toggle("hidden");
+        if (arrow) arrow.innerHTML = hidden ? "&#9656;" : "&#9662;";
+    }
+    function toggleSharedGroup(groupIdx, state) {
+        document.querySelectorAll(".grp-member-" + groupIdx).forEach(cb => cb.checked = state);
+        syncGroupMaster(groupIdx);
+        updateBulkCount();
+    }
+    function syncGroupMaster(groupIdx) {
+        const master = document.getElementById("grp-chk-" + groupIdx);
+        const members = Array.from(document.querySelectorAll(".grp-member-" + groupIdx));
+        if (!master || members.length === 0) return;
+        const checkedCount = members.filter(cb => cb.checked).length;
+        master.checked = checkedCount === members.length;
+        master.indeterminate = checkedCount > 0 && checkedCount < members.length;
+    }
+    function syncAllGroupMasters() {
+        document.querySelectorAll(".shared-group-master").forEach(m => {
+            syncGroupMaster(m.getAttribute("data-group"));
+        });
+    }
+    function openBulkExtendModal() {
+        syncAllGroupMasters();
+        updateBulkCount();
+        document.getElementById("bulkExtendModal").classList.remove("hidden");
+    }
+    function closeBulkExtendModal() {
+        document.getElementById("bulkExtendModal").classList.add("hidden");
+    }
+    function toggleAllBulkChecks(state) {
+        document.querySelectorAll(".bulk-sub-checkbox").forEach(cb => cb.checked = state);
+        syncAllGroupMasters();
+        updateBulkCount();
+    }
+    function updateBulkCount() {
+        const checked = document.querySelectorAll(".bulk-sub-checkbox:checked").length;
+        const countEl = document.getElementById("bulkSelectedCount");
+        const btnEl = document.getElementById("bulkSubmitBtn");
+        if (countEl) countEl.textContent = checked + " selected";
+        if (btnEl) {
+            btnEl.textContent = "Confirm & Extend (" + checked + ")";
+            btnEl.disabled = checked === 0;
+            btnEl.classList.toggle("opacity-50", checked === 0);
+        }
+    }
+</script>
+
+

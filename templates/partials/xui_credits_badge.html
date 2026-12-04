@@ -1,0 +1,15 @@
+{# partial: partials/xui_credits_badge.html (extracted from index.html) #}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const badge = document.getElementById("xuiBtnCreditsBadge");
+    if (!badge) return;
+    fetch("/xui/credits")
+        .then(r => r.json())
+        .then(d => {
+            if (d && d.enabled && d.credits !== null && d.credits !== undefined && d.credits !== "") {
+                badge.textContent = d.credits + " cr";
+            }
+        })
+        .catch(() => {});
+});
+</script>

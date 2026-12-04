@@ -1,0 +1,81 @@
+{# partial: partials/telegram.html #}
+{# partial: partials/telegram.html (extracted from index.html) #}
+{% if telegram_enabled %}
+<!-- Floating Bottom-Right Telegram Chat Drawer -->
+<div id="tgDockPanel" class="fixed bottom-4 right-4 z-40 w-[370px] max-w-[calc(100vw-2rem)] bg-white border border-slate-300 rounded-xl shadow-2xl overflow-hidden transition-all">
+    <!-- Header Bar (Click to Expand / Collapse) -->
+    <div onclick="toggleTgDrawer()" class="bg-sky-700 hover:bg-sky-800 text-white px-3.5 py-2.5 flex items-center justify-between cursor-pointer select-none">
+        <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-300" id="tgLiveDot"></span>
+            <span class="font-semibold text-xs tracking-wide">Telegram Chat</span>
+            <span id="tgUnreadBadge" class="hidden px-1.5 py-0.2 bg-amber-400 text-slate-900 font-bold text-[11px] rounded-full">0</span>
+        </div>
+        <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+            <button type="button" onclick="fetchTelegramMessages(true)" title="Check for new messages now"
+                    class="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium cursor-pointer">
+                Refresh
+            </button>
+            {% if is_admin %}
+            <button type="button" onclick="toggleTgSettings()" title="Bot Token Settings"
+                    class="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium cursor-pointer">
+                Setup
+            </button>
+            {% endif %}
+            <button type="button" onclick="toggleTgDrawer()" id="tgToggleChevron"
+                    class="px-1.5 py-0.5 text-sky-100 hover:text-white text-xs font-bold cursor-pointer">
+                &#9650;
+            </button>
+        </div>
+    </div>
+
+    <!-- Collapsible Body -->
+    <div id="tgDrawerBody" class="hidden flex-col max-h-[340px]">
+        {% if is_admin %}
+        <!-- Inline Settings Drawer -->
+        <div id="tgSettingsBox" class="hidden bg-slate-50 border-b border-slate-200 p-3 space-y-2 text-xs">
+            <div class="font-semibold text-slate-700">Telegram Account Monitor</div>
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">API ID</label>
+                    <input type="text" id="tgApiIdInput" placeholder="API ID from my.telegram.org"
+                           class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">API Hash</label>
+                    <input type="password" id="tgApiHashInput" placeholder="Saved — leave blank to keep"
+                           class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+            </div>
+            <div>
+                <label class="block text-[11px] text-slate-500 mb-0.5">Target Chat ID</label>
+                <input type="text" id="tgChatIdInput" placeholder="Target chat / channel id"
+                       class="w-full border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div class="flex items-center justify-between pt-1">
+                <span id="tgSettingsStatus" class="text-[11px] text-slate-500"></span>
+                <button type="button" onclick="saveTelegramSettings()"
+                        class="px-3 py-1 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-md text-xs cursor-pointer">
+                    Save Settings
+                </button>
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- Warning Banner -->
+        <div id="tgWarningBanner" class="hidden bg-amber-50 border-b border-amber-200 px-3 py-1.5 text-[11px] text-amber-800"></div>
+
+        <!-- Message List -->
+        <div id="tgMessagesList" class="overflow-y-auto divide-y divide-slate-100 max-h-[250px] p-2 space-y-1.5 bg-slate-50/50">
+            <div class="py-6 text-center text-xs text-slate-400">Loading Telegram messages...</div>
+        </div>
+
+        <!-- Footer -->
+        <div class="px-3 py-1.5 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+            <span id="tgFooterStatus">Auto-checks every 30s</span>
+            <button type="button" onclick="markAllTgRead()" class="text-sky-700 hover:underline font-medium cursor-pointer">Mark read</button>
+        </div>
+    </div>
+</div>
+
+{% endif %}
+{% include 'partials/telegram_js.html' %}

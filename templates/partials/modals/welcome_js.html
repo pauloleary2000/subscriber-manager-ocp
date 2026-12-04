@@ -1,0 +1,98 @@
+{# partial: partials/modals/welcome_js.html #}
+<script>
+let activeWelcomeSub = { firstname: "", userid: "", expirydate: "", connections: 1 };
+
+function getOnboardingCfg() {
+    try {
+        return JSON.parse(document.getElementById("onboarding-config-data").textContent || "{}");
+    } catch (e) {
+        return {};
+    }
+}
+
+function openWelcomeModal(btn) {
+    activeWelcomeSub = {
+        firstname: btn.dataset.firstname || "there",
+        userid: btn.dataset.userid || "",
+        expirydate: btn.dataset.expirydate || "",
+        connections: Math.max(1, parseInt(btn.dataset.connections || "1", 10) || 1)
+    };
+    document.getElementById("welcomeTo").value = btn.dataset.email || "";
+    document.getElementById("welcomeSubject").value = "Welcome! Your Account Details & Setup Guide (" + activeWelcomeSub.userid + ")";
+    rebuildWelcomeBody();
+
+    const modal = document.getElementById("welcomeEmailModal");
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+}
+
+function closeWelcomeModal() {
+    const modal = document.getElementById("welcomeEmailModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function rebuildWelcomeBody() {
+    const cfg = getOnboardingCfg();
+    const pw = (document.getElementById("welcomePasswordInput").value || cfg.default_password || "[Your Password]").trim();
+    const portal = (cfg.portal_url || "").trim();
+    const planMode = document.getElementById("welcomePaypalPlan").value;
+    const isMulti = activeWelcomeSub.connections > 1;
+
+    let paypalUrl = "";
+    if (planMode === "auto_monthly") {
+        paypalUrl = isMulti ? cfg.paypal_monthly_multi : cfg.paypal_monthly_1;
+    } else if (planMode === "auto_annual") {
+        paypalUrl = isMulti ? cfg.paypal_annual_multi : cfg.paypal_annual_1;
+    }
+
+    const lines = [
+        "Hi " + activeWelcomeSub.firstname + ",",
+        "",
+        "Welcome! Here are your account credentials and setup instructions:",
+        "",
+        "Username: " + activeWelcomeSub.userid,
+        "Password: " + pw,
+    ];
+    if (portal) {
+        lines.push("Server / Portal URL: " + portal);
+    }
+    lines.push("Connections: " + activeWelcomeSub.connections);
+    if (activeWelcomeSub.expirydate) {
+        lines.push("Current Expiry: " + activeWelcomeSub.expirydate);
+    }
+    if (cfg.setup_instructions) {
+        lines.push("", cfg.setup_instructions);
+    }
+    if (paypalUrl) {
+        lines.push(
+            "",
+            "Optional Auto-Pay Setup (PayPal Pre-Authorized Subscription):",
+            paypalUrl
+        );
+    }
+    lines.push("", "Let me know if you need any help getting set up!");
+
+    document.getElementById("welcomeBody").value = lines.join("\n");
+    updateWelcomeMailto();
+}
+
+function updateWelcomeMailto() {
+    const to = encodeURIComponent(document.getElementById("welcomeTo").value || "");
+    const subj = encodeURIComponent(document.getElementById("welcomeSubject").value || "");
+    const body = encodeURIComponent(document.getElementById("welcomeBody").value || "");
+    const mailtoEl = document.getElementById("welcomeMailtoLink"); if (mailtoEl) { mailtoEl.href = `mailto:${to}?subject=${subj}&body=${body}`; }
+    const gmailEl = document.getElementById("welcomeGmailLink");
+    if (gmailEl) {
+        gmailEl.href = `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${subj}&body=${body}`;
+    }
+}
+
+function copyWelcomeBody(btn) {
+    navigator.clipboard.writeText(document.getElementById("welcomeBody").value).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1500);
+    });
+}
+</script>

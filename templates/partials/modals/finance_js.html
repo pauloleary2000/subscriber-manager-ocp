@@ -1,0 +1,332 @@
+{# partial: partials/modals/finance_js.html #}
+<script>
+let cachedFinanceData = null;
+
+function escFinHtml(s) {
+    return String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+function fmtMoney(val) {
+    const n = Number(val || 0);
+    return "$" + Math.abs(n).toFixed(2);
+}
+
+function fmtSignedMoney(val) {
+    const n = Number(val || 0);
+    return (n >= 0 ? "+" : "-") + "$" + Math.abs(n).toFixed(2);
+}
+
+function openFinanceModal() {
+    const modal = document.getElementById("financeModal");
+    if (!modal) return;
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    const dateInput = document.getElementById("finEntryDate");
+    if (dateInput && !dateInput.value) {
+        dateInput.value = new Date().toISOString().slice(0, 10);
+    }
+    loadFinanceSummary();
+}
+
+function closeFinanceModal() {
+    const modal = document.getElementById("financeModal");
+    if (!modal) return;
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function switchFinanceTab(tab) {
+    const tabs = {
+        summary: document.getElementById("finTabSummary"),
+        transactions: document.getElementById("finTabTransactions"),
+        settings: document.getElementById("finTabSettings"),
+    };
+    Object.entries(tabs).forEach(([k, el]) => {
+        if (!el) return;
+        el.classList.toggle("hidden", k !== tab);
+    });
+    document.querySelectorAll(".fin-tab-btn").forEach(btn => {
+        const active = btn.dataset.fintab === tab;
+        btn.className = active
+            ? "fin-tab-btn px-3.5 py-2 text-xs font-semibold border-b-2 border-emerald-600 text-emerald-700"
+            : "fin-tab-btn px-3.5 py-2 text-xs font-semibold border-b-2 border-transparent text-slate-600 hover:text-slate-900";
+    });
+}
+
+function loadFinanceSummary() {
+    const monthEl = document.getElementById("finFilterMonth");
+    const typeEl = document.getElementById("finFilterType");
+    const mVal = monthEl ? monthEl.value : "";
+    const tVal = typeEl ? typeEl.value : "all";
+    const qs = new URLSearchParams();
+    if (mVal) qs.set("month", mVal);
+    if (tVal) qs.set("type", tVal);
+
+    fetch("/finance/summary?" + qs.toString())
+        .then(r => r.json())
+        .then(data => {
+            cachedFinanceData = data;
+            renderFinanceModal(data);
+        })
+        .catch(() => {
+            const tbody = document.getElementById("finMonthlyTbody");
+            if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-rose-500">Failed to load finance summary.</td></tr>';
+        });
+}
+
+function renderFinanceModal(data) {
+    const cfg = data.config || {};
+    const cur = data.current_month || {};
+    const allTime = data.all_time || {};
+    const run = data.estimated_run_rate || {};
+
+    const curBadge = document.getElementById("finCurrencyBadge");
+    if (curBadge) curBadge.textContent = cfg.currency || "CAD";
+
+    document.getElementById("finKpiMonthLabel").textContent = (cur.label || "This Month") + " Revenue";
+    document.getElementById("finKpiRevenue").textContent = fmtMoney(cur.revenue);
+    document.getElementById("finKpiRevCount").textContent = `${cur.revenue_count || 0} payment(s)`;
+    document.getElementById("finKpiSpend").textContent = fmtMoney(cur.credit_cost);
+    document.getElementById("finKpiCreditsUsed").textContent = `${Number(cur.credits_used || 0).toFixed(0)} credit(s) used`;
+
+    const netEl = document.getElementById("finKpiNet");
+    netEl.textContent = fmtSignedMoney(cur.net);
+    netEl.className = `text-lg font-bold mt-0.5 ${(cur.net || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`;
+    document.getElementById("finKpiMargin").textContent = `${Number(cur.margin_pct || 0).toFixed(1)}% margin`;
+
+    const runNetEl = document.getElementById("finKpiRunNet");
+    runNetEl.textContent = fmtSignedMoney(run.monthly_net);
+    runNetEl.title = `Est. Revenue ${fmtMoney(run.monthly_revenue)} - Est. Credits ${fmtMoney(run.monthly_credit_cost)}`;
+    document.getElementById("finKpiRunSub").textContent = `${run.active_subscribers || 0} active subs · ${run.active_xui_lines || 0} XUI lines`;
+
+    document.getElementById("finAllTimeSummary").textContent =
+        `All-time: Rev ${fmtMoney(allTime.revenue)} · Spend ${fmtMoney(allTime.credit_cost)} · Net ${fmtSignedMoney(allTime.net)}`;
+
+    // Update dashboard pill live
+    const pill = document.getElementById("financeSummaryPill");
+    if (pill) {
+        const positive = (cur.net || 0) >= 0;
+        pill.className = `inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border ${positive ? "bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100" : "bg-rose-50 border-rose-200 text-rose-900 hover:bg-rose-100"} transition cursor-pointer`;
+        pill.innerHTML = `<span class="font-semibold">${escFinHtml(cur.label || "")}:</span>`
+            + `<span>Rev <strong>${fmtMoney(cur.revenue)}</strong></span>`
+            + `<span class="opacity-50">·</span>`
+            + `<span>Credits <strong>${fmtMoney(cur.credit_cost)}</strong> (${Number(cur.credits_used || 0).toFixed(0)} cr)</span>`
+            + `<span class="opacity-50">·</span>`
+            + `<span class="font-bold ${positive ? "text-emerald-700" : "text-rose-700"}">Net ${fmtSignedMoney(cur.net)}</span>`;
+    }
+
+    // Monthly table
+    const monthly = data.monthly || [];
+    const maxBar = Math.max(1, ...monthly.map(m => Math.max(m.revenue || 0, m.credit_cost || 0)));
+    const mTbody = document.getElementById("finMonthlyTbody");
+    if (!monthly.length) {
+        mTbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-400">No monthly data yet.</td></tr>';
+    } else {
+        mTbody.innerHTML = monthly.map(m => {
+            const revPct = Math.min(100, Math.round(((m.revenue || 0) / maxBar) * 100));
+            const costPct = Math.min(100, Math.round(((m.credit_cost || 0) / maxBar) * 100));
+            const netCls = (m.net || 0) >= 0 ? "text-emerald-700 font-bold" : "text-rose-700 font-bold";
+            return `<tr onclick="inspectFinanceMonth('${escFinHtml(m.month)}')" class="hover:bg-slate-50 cursor-pointer">
+                <td class="py-2.5 px-3 font-semibold text-slate-800 whitespace-nowrap">${escFinHtml(m.label)}</td>
+                <td class="py-2.5 px-3">
+                    <div class="space-y-1">
+                        <div class="h-2 bg-slate-100 rounded overflow-hidden"><div class="h-full bg-emerald-500 rounded" style="width:${revPct}%"></div></div>
+                        <div class="h-2 bg-slate-100 rounded overflow-hidden"><div class="h-full bg-rose-500 rounded" style="width:${costPct}%"></div></div>
+                    </div>
+                </td>
+                <td class="py-2.5 px-3 text-right font-semibold text-emerald-700 whitespace-nowrap">${fmtMoney(m.revenue)}</td>
+                <td class="py-2.5 px-3 text-right text-slate-600 whitespace-nowrap">${Number(m.credits_used || 0).toFixed(0)} cr</td>
+                <td class="py-2.5 px-3 text-right font-semibold text-rose-700 whitespace-nowrap">${fmtMoney(m.credit_cost)}</td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap ${netCls}">${fmtSignedMoney(m.net)}</td>
+                <td class="py-2.5 px-3 text-right text-slate-600 whitespace-nowrap">${Number(m.margin_pct || 0).toFixed(1)}%</td>
+            </tr>`;
+        }).join("");
+    }
+
+    // Month filter select options
+    const monthSelect = document.getElementById("finFilterMonth");
+    if (monthSelect) {
+        const prev = monthSelect.value;
+        monthSelect.innerHTML = '<option value="">All Months</option>' + monthly.map(m =>
+            `<option value="${escFinHtml(m.month)}">${escFinHtml(m.label)}</option>`
+        ).join("");
+        monthSelect.value = prev;
+    }
+
+    // Entries table
+    const entries = data.recent_entries || [];
+    document.getElementById("finEntriesCount").textContent = `${entries.length} entry(s)`;
+    const eTbody = document.getElementById("finEntriesTbody");
+    if (!entries.length) {
+        eTbody.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-400">No ledger entries matching filter.</td></tr>';
+    } else {
+        eTbody.innerHTML = entries.map(e => {
+            const isRev = e.entry_type === "revenue";
+            const badge = isRev
+                ? '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">Revenue</span>'
+                : '<span class="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold">Credit Spend</span>';
+            const who = [e.customer_name, e.userid ? `(${e.userid})` : ""].filter(Boolean).join(" ") || "—";
+            const planLabel = `${e.months || 1}M` + ((e.connections || 1) > 1 ? ` · ${e.connections}c` : "");
+            return `<tr class="hover:bg-slate-50">
+                <td class="py-2 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">${escFinHtml(e.entry_date)}</td>
+                <td class="py-2 px-3 whitespace-nowrap">${badge}</td>
+                <td class="py-2 px-3 text-slate-800">
+                    <div class="font-medium">${escFinHtml(who)}</div>
+                    ${e.notes ? `<div class="text-[11px] text-slate-400">${escFinHtml(e.notes)}</div>` : ""}
+                </td>
+                <td class="py-2 px-3 text-slate-600 whitespace-nowrap">${escFinHtml(planLabel)} · ${escFinHtml(e.method || e.source || "")}</td>
+                <td class="py-2 px-3 text-right text-slate-600 whitespace-nowrap">${e.credits_used > 0 ? Number(e.credits_used).toFixed(0) + " cr" : "—"}</td>
+                <td class="py-2 px-3 text-right font-semibold whitespace-nowrap ${isRev ? "text-emerald-700" : "text-rose-700"}">${isRev ? "+" : "-"}${fmtMoney(e.amount)}</td>
+                <td class="py-2 px-3 text-right whitespace-nowrap">
+                    <button type="button" onclick="deleteFinanceEntry(${Number(e.id)})"
+                            class="px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 border border-rose-200 rounded">
+                        Delete
+                    </button>
+                </td>
+            </tr>`;
+        }).join("");
+    }
+
+    // Settings form population
+    document.getElementById("finSetCurrency").value = cfg.currency || "CAD";
+    document.getElementById("finSetCreditCost").value = Number(cfg.credit_cost ?? 2).toFixed(2);
+    document.getElementById("finSetP1m1").value = Number(cfg.price_1m_1 ?? 15).toFixed(2);
+    document.getElementById("finSetP1mMulti").value = Number(cfg.price_1m_multi ?? 20).toFixed(2);
+    document.getElementById("finSetP3m1").value = Number(cfg.price_3m_1 ?? 40).toFixed(2);
+    document.getElementById("finSetP3mMulti").value = Number(cfg.price_3m_multi ?? 55).toFixed(2);
+    document.getElementById("finSetP12m1").value = Number(cfg.price_12m_1 ?? 120).toFixed(2);
+    document.getElementById("finSetP12mMulti").value = Number(cfg.price_12m_multi ?? 160).toFixed(2);
+    document.getElementById("finSetAutoLog").checked = cfg.auto_log_revenue !== false;
+    onFinanceEntryTypeOrPlanChange();
+}
+
+function inspectFinanceMonth(monthStr) {
+    const monthSelect = document.getElementById("finFilterMonth");
+    if (monthSelect) monthSelect.value = monthStr;
+    switchFinanceTab("transactions");
+    loadFinanceSummary();
+}
+
+function computeDefaultPlanPrice(cfg, months, conns) {
+    const multi = Number(conns || 1) >= 2;
+    const m = Number(months || 1);
+    if (m === 1) return Number(multi ? (cfg.price_1m_multi ?? 20) : (cfg.price_1m_1 ?? 15));
+    if (m === 3) return Number(multi ? (cfg.price_3m_multi ?? 55) : (cfg.price_3m_1 ?? 40));
+    if (m === 12) return Number(multi ? (cfg.price_12m_multi ?? 160) : (cfg.price_12m_1 ?? 120));
+    return Number(multi ? (cfg.price_1m_multi ?? 20) : (cfg.price_1m_1 ?? 15)) * m;
+}
+
+function onFinanceSubSelected() {
+    const sel = document.getElementById("finEntrySubSelect");
+    const opt = sel ? sel.options[sel.selectedIndex] : null;
+    if (opt && opt.value) {
+        document.getElementById("finEntryName").value = opt.dataset.name || "";
+        document.getElementById("finEntryUserid").value = opt.dataset.userid || "";
+        document.getElementById("finEntryConns").value = opt.dataset.conns || "1";
+    }
+    onFinanceEntryTypeOrPlanChange();
+}
+
+function onFinanceEntryTypeOrPlanChange() {
+    const cfg = (cachedFinanceData && cachedFinanceData.config) || {};
+    const type = document.getElementById("finEntryType").value;
+    const months = Number(document.getElementById("finEntryMonths").value || 1);
+    const conns = Number(document.getElementById("finEntryConns").value || 1);
+    const creditsWrap = document.getElementById("finEntryCreditsWrap");
+    const amountLabel = document.getElementById("finEntryAmountLabel");
+    const methodInput = document.getElementById("finEntryMethod");
+
+    if (type === "credit_spend") {
+        creditsWrap.classList.remove("hidden");
+        amountLabel.textContent = "Credit Cost ($)";
+        document.getElementById("finEntryCredits").value = String(months);
+        const unit = Number(cfg.credit_cost ?? 2);
+        document.getElementById("finEntryAmount").value = (months * unit).toFixed(2);
+        if (methodInput.value === "PayPal") methodInput.value = "XUI Sync";
+    } else {
+        creditsWrap.classList.add("hidden");
+        amountLabel.textContent = "Amount ($)";
+        document.getElementById("finEntryAmount").value = computeDefaultPlanPrice(cfg, months, conns).toFixed(2);
+        if (methodInput.value === "XUI Sync") methodInput.value = "PayPal";
+    }
+}
+
+function onFinanceCreditsChanged() {
+    const cfg = (cachedFinanceData && cachedFinanceData.config) || {};
+    const cr = Number(document.getElementById("finEntryCredits").value || 0);
+    const unit = Number(cfg.credit_cost ?? 2);
+    document.getElementById("finEntryAmount").value = (cr * unit).toFixed(2);
+}
+
+function submitFinanceEntry(e) {
+    e.preventDefault();
+    const statusEl = document.getElementById("finEntryStatus");
+    const payload = {
+        entry_type: document.getElementById("finEntryType").value,
+        entry_date: document.getElementById("finEntryDate").value,
+        subscriber_id: document.getElementById("finEntrySubSelect").value || null,
+        months: Number(document.getElementById("finEntryMonths").value || 1),
+        connections: Number(document.getElementById("finEntryConns").value || 1),
+        customer_name: document.getElementById("finEntryName").value.trim(),
+        userid: document.getElementById("finEntryUserid").value.trim(),
+        credits_used: Number(document.getElementById("finEntryCredits").value || 0),
+        amount: Number(document.getElementById("finEntryAmount").value || 0),
+        method: document.getElementById("finEntryMethod").value.trim(),
+        notes: document.getElementById("finEntryNotes").value.trim(),
+    };
+    fetch("/finance/entry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+    })
+        .then(r => r.json().then(d => ({ ok: r.ok, d })))
+        .then(({ ok, d }) => {
+            if (!ok) {
+                statusEl.textContent = d.error || "Failed to save entry.";
+                statusEl.className = "text-xs font-medium text-rose-600";
+                statusEl.classList.remove("hidden");
+                return;
+            }
+            document.getElementById("finEntryNotes").value = "";
+            statusEl.textContent = "Entry recorded.";
+            statusEl.className = "text-xs font-medium text-emerald-700";
+            statusEl.classList.remove("hidden");
+            loadFinanceSummary();
+        });
+}
+
+function deleteFinanceEntry(id) {
+    if (!confirm("Delete this ledger entry?")) return;
+    fetch(`/finance/entry/${id}/delete`, { method: "POST" })
+        .then(r => r.json())
+        .then(() => loadFinanceSummary());
+}
+
+function saveFinanceSettings(e) {
+    e.preventDefault();
+    const statusEl = document.getElementById("finSettingsStatus");
+    const payload = {
+        currency: document.getElementById("finSetCurrency").value,
+        credit_cost: document.getElementById("finSetCreditCost").value,
+        price_1m_1: document.getElementById("finSetP1m1").value,
+        price_1m_multi: document.getElementById("finSetP1mMulti").value,
+        price_3m_1: document.getElementById("finSetP3m1").value,
+        price_3m_multi: document.getElementById("finSetP3mMulti").value,
+        price_12m_1: document.getElementById("finSetP12m1").value,
+        price_12m_multi: document.getElementById("finSetP12mMulti").value,
+        auto_log_revenue: document.getElementById("finSetAutoLog").checked,
+    };
+    fetch("/finance/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+    })
+        .then(r => r.json().then(d => ({ ok: r.ok, d })))
+        .then(({ ok, d }) => {
+            statusEl.textContent = ok ? "Saved!" : (d.error || "Save failed");
+            statusEl.className = ok ? "text-xs font-medium text-emerald-700" : "text-xs font-medium text-rose-600";
+            statusEl.classList.remove("hidden");
+            if (ok) loadFinanceSummary();
+        });
+}
+</script>

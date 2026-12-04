@@ -1,0 +1,115 @@
+{# partial: partials/modals/restore_db.html (extracted from index.html) #}
+<!-- Restore Database Modal -->
+<div id="restoreDbModal" class="hidden fixed inset-0 bg-black/50 items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+        <div class="flex items-start justify-between gap-3 mb-4">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Restore Database</h3>
+                <p class="text-xs text-slate-500 mt-1">Upload a .sql file created by <strong>Backup DB</strong>. This replaces the current subscribers table.</p>
+            </div>
+            <button type="button" onclick="closeRestoreDbModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold leading-none">&times;</button>
+        </div>
+        <form id="restoreDbForm" method="POST" action="/restore-db" enctype="multipart/form-data"
+              class="space-y-4" autocomplete="off" onsubmit="return submitRestoreDb(event)">
+            <div>
+                <label for="restoreDbFile" class="block text-xs font-semibold text-slate-600 uppercase mb-1">Backup file (.sql)</label>
+                <input type="file" id="restoreDbFile" name="backup_file" accept=".sql,text/plain,application/sql"
+                       class="w-full text-sm text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-orange-50 file:text-orange-800 file:font-semibold hover:file:bg-orange-100"
+                       required>
+            </div>
+            <label class="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
+                <input type="checkbox" id="restoreDbConfirm" name="confirm" value="yes" class="mt-0.5 rounded border-slate-300 text-orange-700 focus:ring-orange-500">
+                <span>I understand this will <strong>overwrite</strong> all current subscriber records with the backup contents.</span>
+            </label>
+            <div class="flex justify-end gap-2 pt-1">
+                <button type="button" onclick="closeRestoreDbModal()"
+                        class="px-4 py-2 bg-slate-200 hover:bg-slate-300 rounded-lg text-sm font-medium">Cancel</button>
+                <button type="submit"
+                        class="px-4 py-2 bg-orange-700 hover:bg-orange-800 text-white rounded-lg text-sm font-semibold">
+                    Restore Now
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function openRestoreDbModal() {
+    const modal = document.getElementById("restoreDbModal");
+    const form = document.getElementById("restoreDbForm");
+    const confirm = document.getElementById("restoreDbConfirm");
+    const fileInput = document.getElementById("restoreDbFile");
+    if (form) form.reset();
+    if (confirm) confirm.checked = false;
+    if (fileInput) fileInput.value = "";
+    if (modal) {
+        modal.classList.remove("hidden");
+        modal.classList.add("flex");
+    }
+}
+
+function closeRestoreDbModal() {
+    const modal = document.getElementById("restoreDbModal");
+    if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+    }
+}
+
+function submitRestoreDb(event) {
+    event.preventDefault();
+    const confirm = document.getElementById("restoreDbConfirm");
+    const fileInput = document.getElementById("restoreDbFile");
+    const form = document.getElementById("restoreDbForm");
+    if (!fileInput || !fileInput.files || !fileInput.files.length) {
+        alert("Choose a .sql backup file first.");
+        return false;
+    }
+    const name = fileInput.files[0].name || "";
+    if (!name.toLowerCase().endsWith(".sql")) {
+        alert("File must end with .sql");
+        return false;
+    }
+    if (!confirm || !confirm.checked) {
+        alert("Check the confirmation box to proceed with restore.");
+        return false;
+    }
+    if (!window.confirm("This will REPLACE the current subscribers table with the backup.\n\nContinue?")) {
+        return false;
+    }
+    // Use fetch POST on the current origin so OpenShift HTTP→HTTPS redirects
+    // cannot convert this into a GET (which produced 405 Method Not Allowed).
+    const submitBtn = form ? form.querySelector("button[type=submit]") : null;
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Restoring…";
+    }
+    const body = new FormData(form);
+    fetch("/restore-db", {
+        method: "POST",
+        body,
+        credentials: "same-origin",
+        redirect: "follow",
+    }).then((resp) => {
+        if (resp.redirected || resp.ok) {
+            window.location.href = resp.url || "/";
+            return;
+        }
+        if (resp.status === 405) {
+            alert("Restore failed: Method Not Allowed. Open the app with https:// and try again.");
+            return;
+        }
+        return resp.text().then(() => {
+            window.location.href = "/";
+        });
+    }).catch((err) => {
+        alert("Restore request failed: " + err);
+    }).finally(() => {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Restore Now";
+        }
+    });
+    return false;
+}
+</script>

@@ -1,0 +1,83 @@
+{# partial: partials/modals/userid_ref.html #}
+{# partial: partials/modals/userid_ref.html (extracted from index.html) #}
+<!-- UserID Quick Reference Modal -->
+<div id="useridRefModal" class="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px] hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+        <!-- Modal Header -->
+        <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 bg-slate-50/80 border-b border-slate-200">
+            <div>
+                <h3 class="text-base font-bold text-slate-900 tracking-tight">UserID Allocation Quick Reference</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Grouped by XUI UserID &middot; max 3 users &amp; 5 total connections per account</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <div class="relative">
+                    <input type="search" id="useridRefSearch" name="userid_ref_filter_query" autocomplete="off"
+                           data-lpignore="true" data-1p-ignore="true" oninput="renderUseridRefTable()"
+                           placeholder="Filter UserID, name, or date..."
+                           class="w-56 border border-slate-300 rounded-lg pl-3 pr-7 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" autocorrect="off" autocapitalize="off" spellcheck="false" data-form-type="other">
+                    <button type="button" onclick="document.getElementById('useridRefSearch').value=''; renderUseridRefTable();"
+                            title="Clear filter"
+                            class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-sm leading-none">&times;</button>
+                </div>
+                <label class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                    <input type="checkbox" id="useridRefOpenOnly" onchange="renderUseridRefTable()" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                    <span>Open slots only</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                    <input type="checkbox" id="useridRefHideCancelled" checked onchange="renderUseridRefTable()" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                    <span>Hide cancelled</span>
+                </label>
+                <button type="button" onclick="closeUseridRefModal()"
+                        class="text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg w-7 h-7 inline-flex items-center justify-center text-xl leading-none transition">&times;</button>
+            </div>
+        </div>
+
+        <!-- Scrollable Table -->
+        <div class="overflow-y-auto flex-1">
+            <table class="w-full text-left border-collapse text-sm">
+                <thead class="sticky top-0 z-10 bg-slate-100/95 backdrop-blur border-b border-slate-200 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
+                    <tr class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                        <th class="py-2.5 pl-6 pr-3 w-40">UserID</th>
+                        <th class="py-2.5 px-3">
+                            <div class="grid grid-cols-12 items-center gap-2">
+                                <span class="col-span-6">Subscriber</span>
+                                <span class="col-span-2 text-center">Conn</span>
+                                <span class="col-span-4 text-right">Expiry</span>
+                            </div>
+                        </th>
+                        <th class="py-2.5 px-3 text-center w-24">Users</th>
+                        <th class="py-2.5 pl-3 pr-6 text-right w-28">Total Conn</th>
+                    </tr>
+                </thead>
+                <tbody id="useridRefTbody" class="divide-y divide-slate-300/80"></tbody>
+            </table>
+        </div>
+
+        <!-- Footer -->
+        <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+            <span id="useridRefSummary" class="font-medium tabular-nums">0 UserIDs</span>
+            <button type="button" onclick="closeUseridRefModal()"
+                    class="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold rounded-lg transition cursor-pointer">
+                Close
+            </button>
+        </div>
+    </div>
+</div>
+
+<script id="userid-ref-data" type="application/json">
+[
+{% set ref_list = all_subscribers if all_subscribers is defined else subscribers %}
+{% for sub in ref_list %}
+  {
+    "id": {{ sub.id | tojson }},
+    "name": {{ (((sub.firstname ~ '') if sub.firstname is not none else '') ~ ' ' ~ ((sub.lastname ~ '') if sub.lastname is not none else '')).strip() | tojson }},
+    "userid": {{ (((sub.userid ~ '') if sub.userid is not none else '')).strip() | tojson }},
+    "connections": {{ (sub.connections or 1) | int }},
+    "expirydate": {{ (((sub.expirydate ~ '') if sub.expirydate is not none else '')).strip() | tojson }},
+    "notes": {{ (((sub.notes ~ '') if sub.notes is not none else '')).strip() | tojson }}
+  }{{ "," if not loop.last else "" }}
+{% endfor %}
+]
+</script>
+
+{% include 'partials/modals/userid_ref_js.html' %}

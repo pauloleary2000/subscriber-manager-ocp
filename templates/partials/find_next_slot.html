@@ -1,0 +1,62 @@
+{# partial: partials/find_next_slot.html (extracted from index.html) #}
+<script>
+let cachedSlotState = { key: "", candidates: [], index: 0 };
+
+function findNextAvailableSlot(mode) {
+    const isEdit = (mode === "edit");
+    const uidInput = document.getElementById(isEdit ? "editUserid" : "addUseridInput");
+    const connInput = document.getElementById(isEdit ? "editConnections" : "addConnectionsInput");
+    const hintEl = document.getElementById(isEdit ? "editSlotHint" : "addSlotHint");
+
+    const connections = Math.max(1, parseInt(connInput ? connInput.value : "1", 10) || 1);
+    let excludeId = 0;
+    if (isEdit) {
+        const editForm = document.getElementById("editForm");
+        if (editForm && editForm.action) {
+            const m = editForm.action.match(/\/edit\/(\d+)/);
+            if (m) excludeId = parseInt(m[1], 10);
+        }
+    }
+
+    const reqKey = `${mode}:${connections}:${excludeId}`;
+    // If clicking repeatedly with the same connection count, cycle through matching candidate slots
+    if (cachedSlotState.key === reqKey && cachedSlotState.candidates.length > 1) {
+        cachedSlotState.index = (cachedSlotState.index + 1) % cachedSlotState.candidates.length;
+        applySlotCandidate(uidInput, hintEl, cachedSlotState.candidates, cachedSlotState.index, connections);
+        return;
+    }
+
+    hintEl.className = "text-[11px] text-slate-500 mt-1";
+    hintEl.textContent = "Checking XUI lines & local slots...";
+    hintEl.classList.remove("hidden");
+
+    fetch(`/xui/next-available-slot?connections=${connections}&exclude_id=${excludeId}`)
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || data.error) {
+                cachedSlotState = { key: "", candidates: [], index: 0 };
+                hintEl.className = "text-[11px] text-rose-600 font-medium mt-1";
+                hintEl.textContent = data.error || "No available slot found.";
+                return;
+            }
+            const candidates = data.candidates || [data.slot];
+            cachedSlotState = { key: reqKey, candidates: candidates, index: 0 };
+            applySlotCandidate(uidInput, hintEl, candidates, 0, connections);
+        })
+        .catch(err => {
+            hintEl.className = "text-[11px] text-rose-600 font-medium mt-1";
+            hintEl.textContent = "Network error checking XUI slots: " + err;
+        });
+}
+
+function applySlotCandidate(uidInput, hintEl, candidates, idx, neededConn) {
+    const slot = candidates[idx];
+    uidInput.value = slot.userid;
+    const afterAccts = slot.used_accounts + 1;
+    const afterConns = slot.used_connections + neededConn;
+    const cycleNote = candidates.length > 1 ? ` · #${idx + 1}/${candidates.length} (click again for next)` : "";
+    hintEl.className = "text-[11px] text-emerald-700 font-medium mt-1";
+    hintEl.textContent = `Selected ${slot.userid} (${afterAccts}/${slot.max_accounts} users, ${afterConns}/${slot.max_connections} conn${cycleNote})`;
+    hintEl.classList.remove("hidden");
+}
+</script>

@@ -1,0 +1,112 @@
+{# partial: partials/flash_search_add.html (extracted from index.html) #}
+    <!-- Flash Messages -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="mb-4 p-4 rounded-lg text-white {{ 'bg-emerald-600' if category == 'success' else 'bg-amber-600' }}">
+            {{ message }}
+          </div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <!-- Full-Width Search Bar Row -->
+    <div class="w-full mb-6">
+        <form method="GET" action="/" class="w-full flex items-center gap-2" autocomplete="off">
+            {% if current_filter and current_filter != 'all' %}
+            <input type="hidden" name="filter" value="{{ current_filter }}">
+            {% endif %}
+            <input type="text" name="search" value="{{ search or '' }}"
+                   placeholder="Search name, email, userid, notes..."
+                   class="flex-1 bg-white border border-slate-300 rounded-lg px-4 py-2.5 text-sm text-slate-800 placeholder-slate-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            <button type="submit"
+                    class="bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium px-5 py-2.5 rounded-lg shadow-sm transition cursor-pointer">
+                Search
+            </button>
+            {% if search %}
+            <a href="/{% if current_filter and current_filter != 'all' %}?filter={{ current_filter }}{% endif %}"
+               class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-sm font-medium px-4 py-2.5 rounded-lg transition">
+                Clear
+            </a>
+            {% endif %}
+        </form>
+    </div>
+
+    <!-- Add New Subscriber Card -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-6">
+        <h2 class="text-base font-semibold text-slate-900 mb-4">Add New Subscriber</h2>
+        <form method="POST" action="/add" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" autocomplete="off">
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">First Name *</label>
+                <input type="text" name="first_name" required placeholder="Jane"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Last Name *</label>
+                <input type="text" name="last_name" required placeholder="Doe"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Email / Contact</label>
+                <input type="text" name="email" placeholder="jane@example.com"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider">User ID</label>
+                    <button type="button" onclick="findNextAvailableSlot('add')"
+                            title="Find next non-trial XUI account with <3 users and room for requested connections"
+                            class="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded transition cursor-pointer">
+                        Find Next Slot
+                    </button>
+                </div>
+                <input type="text" id="addUseridInput" name="user_id" placeholder="ottiptv_126"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                <p id="addSlotHint" class="text-[11px] text-slate-500 mt-1 hidden"></p>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Expiry Date</label>
+                <input type="text" name="expiry_date" placeholder="e.g. nov 1 2026 or na"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Connections</label>
+                <input type="number" id="addConnectionsInput" name="connections" value="1" min="1" max="5"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+            </div>
+            <div class="sm:col-span-2 flex items-end gap-3">
+                <div class="flex-1">
+                    <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Notes</label>
+                    <input type="text" name="notes" placeholder="Optional notes..."
+                           class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-form-type="other">
+                </div>
+                <button type="submit"
+                        class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-5 py-2 rounded-lg shadow-sm transition cursor-pointer whitespace-nowrap">
+                    + Add
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div class="flex flex-wrap gap-2 mb-4">
+        <a href="/?filter=all{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-slate-900 text-white shadow-sm' if active_filter == 'all' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            All <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-slate-700 text-white' if active_filter == 'all' else 'bg-slate-100 text-slate-600' }}">{{ counts.all }}</span>
+        </a>
+        <a href="/?filter=active{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-emerald-600 text-white shadow-sm' if active_filter == 'active' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            Active <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-emerald-700 text-white' if active_filter == 'active' else 'bg-emerald-100 text-emerald-800' }}">{{ counts.active }}</span>
+        </a>
+        <a href="/?filter=expiring_month{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-amber-600 text-white shadow-sm' if active_filter == 'expiring_month' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            Expiring This Month <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-amber-700 text-white' if active_filter == 'expiring_month' else 'bg-amber-100 text-amber-800' }}">{{ counts.expiring_month }}</span>
+        </a>
+        <a href="/?filter=expired{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-rose-600 text-white shadow-sm' if active_filter == 'expired' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            Expired <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-rose-700 text-white' if active_filter == 'expired' else 'bg-rose-100 text-rose-800' }}">{{ counts.expired }}</span>
+        </a>
+        <a href="/?filter=other{% if search %}&search={{ search }}{% endif %}"
+           class="px-4 py-2 rounded-lg text-sm font-medium transition {{ 'bg-slate-700 text-white shadow-sm' if active_filter == 'other' else 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50' }}">
+            No Date / Other <span class="ml-1 px-2 py-0.5 text-xs rounded-full {{ 'bg-slate-600 text-white' if active_filter == 'other' else 'bg-slate-100 text-slate-600' }}">{{ counts.other }}</span>
+        </a>
+    </div>

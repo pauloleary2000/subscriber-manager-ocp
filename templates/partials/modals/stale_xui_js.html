@@ -1,0 +1,416 @@
+{# partial: partials/modals/stale_xui_js.html #}
+<script>
+let staleAccountsCache = [];
+let staleNoticeDays = 14;
+let staleDeleteWarningDate = "";
+let staleOnetimeResolver = null;
+
+function openStaleXuiModal() {
+    const modal = document.getElementById("staleXuiModal");
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    loadStaleXuiData();
+}
+
+function closeStaleXuiModal() {
+    cancelStaleOnetimeEmail();
+    const modal = document.getElementById("staleXuiModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+}
+
+function loadStaleXuiData() {
+    const months = document.getElementById("staleMonthsSelect").value || "3";
+    const statusEl = document.getElementById("staleXuiStatus");
+    const bodyEl = document.getElementById("staleXuiBody");
+    const badgeEl = document.getElementById("staleCountBadge");
+    const metaEl = document.getElementById("staleScanMeta");
+
+    statusEl.className = "px-6 py-10 text-center text-sm text-slate-500";
+    statusEl.textContent = "Scanning XUI for accounts expired ≥ " + months + " month(s)...";
+    statusEl.classList.remove("hidden");
+    bodyEl.classList.add("hidden");
+    badgeEl.textContent = "…";
+    metaEl.textContent = "";
+
+    fetch("/xui/stale-accounts?months=" + encodeURIComponent(months))
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || data.error) {
+                statusEl.className = "px-6 py-10 text-center text-sm text-rose-600 font-medium";
+                statusEl.textContent = data.error || "Failed to scan expired XUI accounts.";
+                badgeEl.textContent = "Error";
+                return;
+            }
+
+            staleAccountsCache = data.accounts || [];
+            staleNoticeDays = data.notice_days || 14;
+            staleDeleteWarningDate = data.delete_warning_date || "";
+            document.getElementById("staleNoticeDaysLabel").textContent = String(staleNoticeDays);
+            badgeEl.textContent = staleAccountsCache.length + " expired";
+            metaEl.textContent = "Scanned " + (data.scanned_at || "") + " · threshold " + data.months + " mo (" + data.stale_days + "d)";
+
+            if (staleAccountsCache.length === 0) {
+                statusEl.className = "px-6 py-10 text-center text-sm text-emerald-700 font-medium";
+                statusEl.textContent = "No XUI accounts have been expired for ≥ " + data.months + " month(s).";
+                return;
+            }
+
+            statusEl.classList.add("hidden");
+            bodyEl.classList.remove("hidden");
+            renderStaleXuiTable();
+            updateStaleSelection();
+        })
+        .catch(() => {
+            statusEl.className = "px-6 py-10 text-center text-sm text-rose-600 font-medium";
+            statusEl.textContent = "Network error while scanning XUI.";
+        });
+}
+
+function escapeHtml(str) {
+    return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function renderStaleXuiTable() {
+    const tbody = document.getElementById("staleXuiTbody");
+    tbody.innerHTML = "";
+    staleAccountsCache.forEach((acct, idx) => {
+        const locals = acct.local_subscribers || [];
+        const localHtml = locals.length
+            ? locals.map(s => {
+                const name = escapeHtml(((s.firstname || "") + " " + (s.lastname || "")).trim() || "—");
+                const email = escapeHtml(s.email || "no email");
+                const emailClass = s.has_valid_email ? "text-slate-500" : "text-rose-500";
+                return `<div class="text-xs"><span class="font-medium text-slate-800">${name}</span> <span class="${emailClass}">&lt;${email}&gt;</span></div>`;
+            }).join("")
+            : `<span class="text-xs text-slate-400 italic">No local subscribers</span>`;
+
+        const noticeHtml = acct.notified_at
+            ? `<span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800">Warned ${escapeHtml(acct.notified_at)}<br>Delete after ${escapeHtml(acct.delete_after || "")}</span>`
+            : `<span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-600">Not warned yet</span>`;
+
+        const canEmail = (acct.email_count || 0) > 0;
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50 align-top";
+        tr.innerHTML = `
+            <td class="p-3">
+                <input type="checkbox" class="stale-acct-cb rounded border-slate-300" data-idx="${idx}"
+                       onchange="updateStaleSelection()">
+            </td>
+            <td class="p-3">
+                <div class="font-mono text-xs font-semibold text-slate-900">${escapeHtml(acct.username)}</div>
+                <div class="text-[11px] text-slate-500">${escapeHtml(acct.status || "")} · max ${escapeHtml(acct.max_connections || "1")}</div>
+            </td>
+            <td class="p-3">
+                <div class="text-xs font-mono text-slate-700">${escapeHtml(acct.exp_date)}</div>
+                <div class="mt-1"><span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-800">${escapeHtml(acct.days_expired)}d / ~${escapeHtml(acct.months_expired)}mo</span></div>
+            </td>
+            <td class="p-3 space-y-0.5">${localHtml}</td>
+            <td class="p-3">${noticeHtml}</td>
+            <td class="p-3 text-right whitespace-nowrap">
+                <button type="button"
+                        onclick="notifyStaleAccount(${idx})"
+                        title="${canEmail ? "Open Gmail deletion warning" : "Enter a one-time email for this warning"}"
+                        class="px-2.5 py-1.5 text-xs font-semibold rounded-lg ${canEmail ? "bg-amber-600 hover:bg-amber-700 text-white" : "bg-white border border-amber-500 text-amber-800 hover:bg-amber-50"}">
+                    ${canEmail ? "Email users" : "Enter email"}
+                </button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function toggleAllStale(master) {
+    document.querySelectorAll(".stale-acct-cb").forEach(cb => { cb.checked = master.checked; });
+    updateStaleSelection();
+}
+
+function updateStaleSelection() {
+    const count = document.querySelectorAll(".stale-acct-cb:checked").length;
+    document.getElementById("staleSelectedCount").textContent = String(count);
+    document.getElementById("staleNotifySelectedBtn").disabled = count === 0;
+}
+
+function buildStaleWarningEmail(sub, acct) {
+    const first = (sub.firstname || "there").trim() || "there";
+    const userid = acct.username || "your account";
+    const exp = acct.exp_date || "an earlier date";
+    const months = acct.months_expired || "";
+    const deleteBy = staleDeleteWarningDate || acct.delete_after || "two weeks";
+    const subject = "Account deletion notice (" + userid + ")";
+    const body = [
+        "Hi " + first + ",",
+        "",
+        "Your subscription account (" + userid + ") expired on " + exp + " and has been inactive for over " + months + " month(s).",
+        "",
+        "If the account is not renewed within 2 weeks (by " + deleteBy + "), it will be deleted and the username may be reassigned.",
+        "",
+        "Please reply to this email if you would like to renew or keep the account.",
+        "",
+        "Thanks,",
+        "Ottawa IPTV"
+    ].join("\n");
+    return { subject, body, to: (sub.email || "").trim() };
+}
+
+function openStaleGmail(subject, body, to, bcc) {
+    let url = "https://mail.google.com/mail/?authuser=613koditv@gmail.com&view=cm&fs=1"
+        + "&su=" + encodeURIComponent(subject)
+        + "&body=" + encodeURIComponent(body).replace(/%0A/g, "%0D%0A");
+    if (to) url += "&to=" + encodeURIComponent(to);
+    if (bcc) url += "&bcc=" + encodeURIComponent(bcc);
+    if (url.length > 1950) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(body).catch(() => {});
+        }
+        url = "https://mail.google.com/mail/?authuser=613koditv@gmail.com&view=cm&fs=1"
+            + "&su=" + encodeURIComponent(subject)
+            + (to ? "&to=" + encodeURIComponent(to) : "")
+            + (bcc ? "&bcc=" + encodeURIComponent(bcc) : "");
+        window.open(url, "_blank", "noopener,noreferrer");
+        alert("Email body was copied to your clipboard — paste it into the compose window (Cmd+V).");
+        return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function markStaleNotified(usernames) {
+    return fetch("/xui/stale-accounts/notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ usernames: usernames, notice_days: staleNoticeDays })
+    }).then(r => r.json());
+}
+
+function isValidOnetimeEmail(email) {
+    const v = (email || "").trim();
+    if (!v || !v.includes("@")) return false;
+    const domain = v.split("@").pop() || "";
+    return domain.includes(".");
+}
+
+function cancelStaleOnetimeEmail() {
+    const modal = document.getElementById("staleOnetimeEmailModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+    document.getElementById("staleOnetimeError").classList.add("hidden");
+    if (staleOnetimeResolver) {
+        const resolve = staleOnetimeResolver;
+        staleOnetimeResolver = null;
+        resolve(null);
+    }
+}
+
+function promptStaleOnetimeEmails(accts) {
+    return new Promise((resolve) => {
+        if (!accts || !accts.length) {
+            resolve({});
+            return;
+        }
+        staleOnetimeResolver = resolve;
+        const title = document.getElementById("staleOnetimeTitle");
+        const hint = document.getElementById("staleOnetimeHint");
+        const fields = document.getElementById("staleOnetimeFields");
+        const err = document.getElementById("staleOnetimeError");
+        err.classList.add("hidden");
+        err.textContent = "";
+
+        if (accts.length === 1) {
+            title.textContent = "One-time email for " + accts[0].username;
+            hint.textContent = "No local email on file. Enter an address for this warning only — it is not saved.";
+        } else {
+            title.textContent = "One-time emails needed";
+            hint.textContent = "These accounts have no local email. Enter an address for each warning (not saved). Leave blank to skip that account.";
+        }
+
+        fields.innerHTML = accts.map((acct, i) => {
+            const localName = ((acct.local_subscribers || [])[0] || {});
+            const labelBits = [acct.username];
+            const person = ((localName.firstname || "") + " " + (localName.lastname || "")).trim();
+            if (person) labelBits.push(person);
+            return `
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1" for="staleOnetimeEmail_${i}">
+                        ${escapeHtml(labelBits.join(" · "))}
+                    </label>
+                    <input type="email" id="staleOnetimeEmail_${i}" data-username="${escapeHtml(acct.username)}"
+                           class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                           placeholder="name@example.com" ${accts.length === 1 ? "required" : ""}>
+                </div>
+            `;
+        }).join("");
+
+        const modal = document.getElementById("staleOnetimeEmailModal");
+        modal.classList.remove("hidden");
+        modal.classList.add("flex");
+        const firstInput = document.getElementById("staleOnetimeEmail_0");
+        if (firstInput) setTimeout(() => firstInput.focus(), 50);
+    });
+}
+
+
+document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    const m = document.getElementById("staleOnetimeEmailModal");
+    if (m && !m.classList.contains("hidden")) cancelStaleOnetimeEmail();
+});
+
+document.getElementById("staleOnetimeEmailForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    const err = document.getElementById("staleOnetimeError");
+    const inputs = [...document.querySelectorAll("#staleOnetimeFields input[data-username]")];
+    const requireAll = inputs.length === 1;
+    const result = {};
+    for (const input of inputs) {
+        const email = (input.value || "").trim();
+        const username = input.dataset.username;
+        if (!email) {
+            if (requireAll) {
+                err.textContent = "Enter an email address to continue.";
+                err.classList.remove("hidden");
+                input.focus();
+                return;
+            }
+            continue;
+        }
+        if (!isValidOnetimeEmail(email)) {
+            err.textContent = "Invalid email for " + username + ".";
+            err.classList.remove("hidden");
+            input.focus();
+            return;
+        }
+        result[username] = email;
+    }
+    if (requireAll && !Object.keys(result).length) {
+        err.textContent = "Enter an email address to continue.";
+        err.classList.remove("hidden");
+        return;
+    }
+    const modal = document.getElementById("staleOnetimeEmailModal");
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+    err.classList.add("hidden");
+    if (staleOnetimeResolver) {
+        const resolve = staleOnetimeResolver;
+        staleOnetimeResolver = null;
+        resolve(result);
+    }
+});
+
+function staleRecipientFromLocal(sub) {
+    return {
+        firstname: sub.firstname || "there",
+        lastname: sub.lastname || "",
+        email: (sub.email || "").trim(),
+        onetime: false,
+    };
+}
+
+function staleRecipientFromOnetime(acct, email) {
+    const local = (acct.local_subscribers || [])[0] || {};
+    return {
+        firstname: local.firstname || "there",
+        lastname: local.lastname || "",
+        email: email,
+        onetime: true,
+    };
+}
+
+async function notifyStaleAccount(idx) {
+    const acct = staleAccountsCache[idx];
+    if (!acct) return;
+    let recipients = (acct.local_subscribers || []).filter(s => s.has_valid_email).map(staleRecipientFromLocal);
+
+    if (!recipients.length) {
+        const entered = await promptStaleOnetimeEmails([acct]);
+        if (!entered) return;
+        const email = entered[acct.username];
+        if (!email) return;
+        recipients = [staleRecipientFromOnetime(acct, email)];
+    }
+
+    recipients.forEach((sub, i) => {
+        const mail = buildStaleWarningEmail(sub, acct);
+        setTimeout(() => openStaleGmail(mail.subject, mail.body, mail.to, ""), i * 400);
+    });
+
+    if (typeof logClientEvent === "function") {
+        logClientEvent("Email", "Opened Stale Account Deletion Warning",
+            acct.username + " → " + recipients.length + " recipient(s)" +
+            (recipients.some(r => r.onetime) ? " (one-time email)" : ""));
+    }
+
+    markStaleNotified([acct.username]).then(() => loadStaleXuiData());
+}
+
+async function notifySelectedStaleAccounts() {
+    const selected = [...document.querySelectorAll(".stale-acct-cb:checked")].map(cb => Number(cb.dataset.idx));
+    const accts = selected.map(i => staleAccountsCache[i]).filter(Boolean);
+    if (!accts.length) return;
+
+    const allRecipients = [];
+    const noEmailAccts = [];
+    accts.forEach(acct => {
+        const recipients = (acct.local_subscribers || []).filter(s => s.has_valid_email);
+        if (!recipients.length) noEmailAccts.push(acct);
+        recipients.forEach(sub => allRecipients.push({ sub: staleRecipientFromLocal(sub), acct }));
+    });
+
+    if (noEmailAccts.length) {
+        const entered = await promptStaleOnetimeEmails(noEmailAccts);
+        if (!entered) return;
+        noEmailAccts.forEach(acct => {
+            const email = entered[acct.username];
+            if (email) {
+                allRecipients.push({ sub: staleRecipientFromOnetime(acct, email), acct });
+            }
+        });
+    }
+
+    if (!allRecipients.length) {
+        if (!confirm(
+            "No email addresses available for the selection.\n\n" +
+            "Mark all " + accts.length + " as warned anyway (no Gmail compose)?"
+        )) {
+            return;
+        }
+        markStaleNotified(accts.map(a => a.username)).then(() => loadStaleXuiData());
+        return;
+    }
+
+    if (allRecipients.length === 1) {
+        const { sub, acct } = allRecipients[0];
+        const mail = buildStaleWarningEmail(sub, acct);
+        openStaleGmail(mail.subject, mail.body, mail.to, "");
+    } else {
+        const bcc = [...new Set(allRecipients.map(r => r.sub.email.trim()).filter(Boolean))].join(",");
+        const subject = "Account deletion notice — inactive subscriptions";
+        const body = [
+            "Hi,",
+            "",
+            "Our records show one or more of your subscription accounts have been expired for several months.",
+            "",
+            "If the account is not renewed within 2 weeks (by " + (staleDeleteWarningDate || "the notice date") + "), it will be deleted and the username may be reassigned.",
+            "",
+            "Please reply to this email with your User ID if you would like to renew.",
+            "",
+            "Thanks,",
+            "Ottawa IPTV"
+        ].join("\n");
+        openStaleGmail(subject, body, "", bcc);
+    }
+
+    if (typeof logClientEvent === "function") {
+        const onetimeCount = allRecipients.filter(r => r.sub.onetime).length;
+        logClientEvent("Email", "Opened Bulk Stale Account Warnings",
+            accts.length + " XUI account(s), " + allRecipients.length + " recipient(s)" +
+            (onetimeCount ? (", " + onetimeCount + " one-time") : ""));
+    }
+
+    markStaleNotified(accts.map(a => a.username)).then(() => loadStaleXuiData());
+}
+</script>

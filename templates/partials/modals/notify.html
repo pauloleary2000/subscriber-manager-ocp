@@ -1,0 +1,87 @@
+{# partial: partials/modals/notify.html (extracted from index.html) #}
+<!-- Notify Expiring This Month Modal -->
+<div id="notifyModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-3xl w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+        <div class="flex justify-between items-center mb-4">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Renewal Reminders — Expiring by End of {{ current_month_label }}</h3>
+                <p class="text-sm text-slate-500">{{ expiring_month_list|length }} account(s) expiring before the end of this month</p>
+            </div>
+            <button type="button" onclick="closeNotifyModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+        </div>
+
+        {% if expiring_month_list %}
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div class="text-sm text-slate-700">
+                    <span class="font-semibold">Quick Actions:</span> Open your Mail app or copy recipients/template
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    {% if valid_bcc_emails %}
+                    <button type="button" onclick="openBulkExpiringEmail(event)" class="bg-amber-600 hover:bg-amber-700 text-white font-medium px-3 py-2 rounded-lg transition text-sm inline-flex items-center gap-1.5 cursor-pointer">Open All in Mail (BCC)</button>
+                    <button type="button" onclick="copyText('bccEmailsInput', this)"
+                            class="bg-slate-800 text-white text-xs font-semibold px-3 py-2 rounded-lg hover:bg-slate-700">
+                        Copy All Emails
+                    </button>
+                    {% endif %}
+                    <button type="button" onclick="copyText('reminderBodyInput', this)"
+                            class="bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-lg hover:bg-emerald-700">
+                        Copy Message Template
+                    </button>
+                </div>
+                <input type="hidden" id="bccEmailsInput" value="{{ valid_bcc_emails }}">
+            </div>
+
+            <div class="border border-slate-200 rounded-lg overflow-hidden mb-4">
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+                        <tr>
+                            <th class="p-3">Subscriber</th>
+                            <th class="p-3">User ID</th>
+                            <th class="p-3">Expiry</th>
+                            <th class="p-3">Contact</th>
+                            <th class="p-3 text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200">
+                        {% for sub in expiring_month_list %}
+                        <tr>
+                            <td class="p-3 font-medium">{{ sub.firstname }} {{ sub.lastname }}</td>
+                            <td class="p-3 font-mono text-xs text-slate-600">{{ sub.userid or '—' }}</td>
+                            <td class="p-3"><span class="px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-xs font-semibold">{{ sub.expirydate }}</span></td>
+                            <td class="p-3 text-slate-600">{{ sub.email or 'No email' }}</td>
+                            <td class="p-3 text-right">
+                                {% if sub.has_valid_email %}
+                                    <button type="button"
+                                            data-firstname="{{ sub.firstname or '' }}"
+                                            data-email="{{ sub.email or '' }}"
+                                            data-userid="{{ sub.userid or 'N/A' }}"
+                                            data-expirydate="{{ sub.expirydate or 'upcoming' }}"
+                                            data-connections="{{ sub.connections or 1 }}"
+                                            onclick="openSingleExpiringEmail(this)"
+                                            class="bg-amber-600 hover:bg-amber-700 text-white font-medium px-3 py-1.5 rounded-lg transition text-xs inline-flex items-center gap-1 cursor-pointer">Send Email &rarr;</button>
+                                {% else %}
+                                    <span class="text-xs text-slate-400 italic">No valid email</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-6 text-center bg-slate-50 rounded-lg border border-slate-200 mb-4 text-slate-500">
+                No accounts are expiring between today and the end of {{ current_month_label }}.
+            </div>
+        {% endif %}
+
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Renewal Message Template</label>
+            <textarea id="reminderBodyInput" rows="11" class="w-full border border-slate-300 rounded-lg p-3 text-sm font-sans text-slate-700 bg-slate-50" autocomplete="off" data-lpignore="true" data-1p-ignore>{{ reminder_body }}</textarea>
+        </div>
+
+        <div class="flex justify-end pt-4">
+            <button type="button" onclick="closeNotifyModal()" class="px-4 py-2 bg-slate-200 rounded-lg hover:bg-slate-300 text-sm font-medium">Close</button>
+        </div>
+    </div>
+</div>
+

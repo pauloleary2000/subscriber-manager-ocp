@@ -1,0 +1,195 @@
+{# partial: partials/header_nav.html (extracted from index.html) #}
+    <!-- Header & Search -->
+    <div class="mb-6 space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <h1 class="text-2xl font-bold text-slate-900">Subscriber Manager</h1>
+                <p class="text-sm text-slate-500">
+                    Showing {{ subscribers|length }} record(s)
+                    {% if current_user %}
+                    <span class="text-slate-400">· signed in as {{ current_user }}{% if is_staff %} (limited){% endif %}</span>
+                    {% endif %}
+                </p>
+            </div>
+            <a href="/logout"
+               class="bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold px-5 py-2 rounded-lg transition text-sm inline-flex items-center justify-center whitespace-nowrap min-w-[5.5rem]">
+                Logout
+            </a>
+        </div>
+        <nav class="flex flex-wrap md:flex-nowrap items-stretch gap-2 w-full" id="mainNavBar">
+            {% if is_admin %}
+            <!-- XUI -->
+            <div class="nav-dd relative flex-1 min-w-[7.5rem]">
+                <button type="button" onclick="toggleNavDropdown(this)"
+                        class="nav-dd-btn {{ 'bg-emerald-700 hover:bg-emerald-800' if xui_enabled and xui_phpsessid else 'bg-slate-600 hover:bg-slate-700' }} text-white font-medium px-2.5 py-2 rounded-lg transition inline-flex items-center justify-between gap-1.5 text-sm shadow-sm whitespace-nowrap h-full w-full">
+                    <span class="inline-flex items-center gap-1 min-w-0 truncate">
+                        <span>XUI</span>
+                        <span class="opacity-80 text-[11px]">{{ 'ON' if xui_enabled and xui_phpsessid else 'OFF' }}</span>
+                        {% if xui_enabled and xui_phpsessid %}
+                        <span id="xuiBtnCreditsBadge"
+                              class="px-1.5 py-0.5 text-xs font-semibold rounded bg-emerald-900/60 text-emerald-100 border border-emerald-500/40">
+                            {{ (xui_credits ~ ' cr') if xui_credits != '' else '...' }}
+                        </span>
+                        {% endif %}
+                    </span>
+                    <span class="nav-dd-caret text-base font-black leading-none shrink-0" aria-hidden="true">▼</span>
+                </button>
+                <div class="nav-dd-menu hidden absolute left-0 top-full mt-1 z-40 min-w-[14rem] bg-white border border-slate-200 rounded-lg shadow-lg py-1">
+                    <button type="button" id="xuiSyncBtn" onclick="closeAllNavDropdowns(); openXuiModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-emerald-50 font-medium">
+                        XUI Sync / Session
+                    </button>
+                    <button type="button" onclick="closeAllNavDropdowns(); openXuiExpiringModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-emerald-50">
+                        Expiring (7d)
+                    </button>
+                    <button type="button" onclick="closeAllNavDropdowns(); openStaleXuiModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-rose-50">
+                        Expired XUI
+                    </button>
+                </div>
+            </div>
+
+            <!-- Subscribers -->
+            <div class="nav-dd relative flex-1 min-w-[7.5rem]">
+                <button type="button" onclick="toggleNavDropdown(this)"
+                        class="nav-dd-btn bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-2.5 py-2 rounded-lg transition inline-flex items-center justify-between gap-1.5 text-sm shadow-sm whitespace-nowrap h-full w-full">
+                    <span>Subscribers</span>
+                    <span class="nav-dd-caret text-base font-black leading-none shrink-0" aria-hidden="true">▼</span>
+                </button>
+                <div class="nav-dd-menu hidden absolute left-0 top-full mt-1 z-40 min-w-[15rem] bg-white border border-slate-200 rounded-lg shadow-lg py-1">
+                    <button type="button" onclick="closeAllNavDropdowns(); openUseridRefModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-slate-50">
+                        UserID Map
+                    </button>
+                    <button type="button" onclick="closeAllNavDropdowns(); openBulkExtendModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-indigo-50">
+                        Bulk Extend ({{ bulk_extend_candidates|length }})
+                    </button>
+                    <button type="button" onclick="closeAllNavDropdowns(); openNotifyModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-amber-50 inline-flex items-center justify-between gap-2">
+                        <span>Notify Expiring</span>
+                        <span class="px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-amber-100 text-amber-800">{{ counts.expiring_month }}</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Email -->
+            <div class="nav-dd relative flex-1 min-w-[7.5rem]">
+                <button type="button" onclick="toggleNavDropdown(this)"
+                        class="nav-dd-btn bg-sky-600 hover:bg-sky-700 text-white font-medium px-2.5 py-2 rounded-lg transition inline-flex items-center justify-between gap-1.5 text-sm shadow-sm whitespace-nowrap h-full w-full">
+                    <span>Email</span>
+                    <span class="nav-dd-caret text-base font-black leading-none shrink-0" aria-hidden="true">▼</span>
+                </button>
+                <div class="nav-dd-menu hidden absolute left-0 top-full mt-1 z-40 min-w-[14rem] bg-white border border-slate-200 rounded-lg shadow-lg py-1">
+                    <button type="button" onclick="closeAllNavDropdowns(); openAnnouncementModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-sky-50">
+                        Announcement Email
+                    </button>
+                </div>
+            </div>
+
+            <!-- Service -->
+            <div class="nav-dd relative flex-1 min-w-[7.5rem]">
+                <button type="button" onclick="toggleNavDropdown(this)"
+                        class="nav-dd-btn bg-teal-600 hover:bg-teal-700 text-white font-medium px-2.5 py-2 rounded-lg transition inline-flex items-center justify-between gap-1.5 text-sm shadow-sm whitespace-nowrap h-full w-full">
+                    <span>Service</span>
+                    <span class="nav-dd-caret text-base font-black leading-none shrink-0" aria-hidden="true">▼</span>
+                </button>
+                <div class="nav-dd-menu hidden absolute left-0 top-full mt-1 z-40 min-w-[12rem] bg-white border border-slate-200 rounded-lg shadow-lg py-1">
+                    <button type="button" onclick="closeAllNavDropdowns(); openTestServiceModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-teal-50">
+                        Test Service
+                    </button>
+                </div>
+            </div>
+
+            <!-- System -->
+            <div class="nav-dd relative flex-1 min-w-[7.5rem]">
+                <button type="button" onclick="toggleNavDropdown(this)"
+                        class="nav-dd-btn bg-slate-700 hover:bg-slate-800 text-white font-medium px-2.5 py-2 rounded-lg transition inline-flex items-center justify-between gap-1.5 text-sm shadow-sm whitespace-nowrap h-full w-full">
+                    <span>System</span>
+                    <span class="nav-dd-caret text-base font-black leading-none shrink-0" aria-hidden="true">▼</span>
+                </button>
+                <div class="nav-dd-menu hidden absolute right-0 left-auto top-full mt-1 z-40 min-w-[13rem] bg-white border border-slate-200 rounded-lg shadow-lg py-1">
+                    <button type="button" onclick="closeAllNavDropdowns(); openFinanceModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-emerald-700 hover:bg-emerald-50 font-medium">
+                        Revenue &amp; Credits
+                    </button>
+                    <button type="button" onclick="closeAllNavDropdowns(); openActivityLogModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-slate-50">
+                        Activity Log
+                    </button>
+                    <button type="button" onclick="closeAllNavDropdowns(); downloadDbBackup()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-rose-700 hover:bg-rose-50 font-medium">
+                        Backup DB
+                    </button>
+                    <button type="button" onclick="closeAllNavDropdowns(); openRestoreDbModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-orange-800 hover:bg-orange-50 font-medium">
+                        Restore DB
+                    </button>
+                </div>
+            </div>
+
+            {% else %}
+            <!-- Staff: Subscribers -->
+            <div class="nav-dd relative flex-1 min-w-[7.5rem]">
+                <button type="button" onclick="toggleNavDropdown(this)"
+                        class="nav-dd-btn bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-2.5 py-2 rounded-lg transition inline-flex items-center justify-between gap-1.5 text-sm shadow-sm whitespace-nowrap h-full w-full">
+                    <span>Subscribers</span>
+                    <span class="nav-dd-caret text-base font-black leading-none shrink-0" aria-hidden="true">▼</span>
+                </button>
+                <div class="nav-dd-menu hidden absolute left-0 top-full mt-1 z-40 min-w-[15rem] bg-white border border-slate-200 rounded-lg shadow-lg py-1">
+                    <button type="button" onclick="closeAllNavDropdowns(); openUseridRefModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-slate-50">
+                        UserID Map
+                    </button>
+                    <button type="button" onclick="closeAllNavDropdowns(); openNotifyModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-amber-50 inline-flex items-center justify-between gap-2">
+                        <span>Notify Expiring</span>
+                        <span class="px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-amber-100 text-amber-800">{{ counts.expiring_month }}</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Staff: Service -->
+            <div class="nav-dd relative flex-1 min-w-[7.5rem]">
+                <button type="button" onclick="toggleNavDropdown(this)"
+                        class="nav-dd-btn bg-teal-600 hover:bg-teal-700 text-white font-medium px-2.5 py-2 rounded-lg transition inline-flex items-center justify-between gap-1.5 text-sm shadow-sm whitespace-nowrap h-full w-full">
+                    <span>Service</span>
+                    <span class="nav-dd-caret text-base font-black leading-none shrink-0" aria-hidden="true">▼</span>
+                </button>
+                <div class="nav-dd-menu hidden absolute left-0 top-full mt-1 z-40 min-w-[12rem] bg-white border border-slate-200 rounded-lg shadow-lg py-1">
+                    <button type="button" onclick="closeAllNavDropdowns(); openTestServiceModal()"
+                            class="w-full text-left px-3.5 py-2 text-sm text-slate-800 hover:bg-teal-50">
+                        Test Service
+                    </button>
+                </div>
+            </div>
+            {% endif %}
+        </nav>
+    </div>
+
+    <script>
+    function closeAllNavDropdowns() {
+        document.querySelectorAll(".nav-dd-menu").forEach(menu => menu.classList.add("hidden"));
+        document.querySelectorAll(".nav-dd-caret").forEach(c => { c.textContent = "▼"; });
+    }
+    function toggleNavDropdown(btn) {
+        const wrap = btn.closest(".nav-dd");
+        const menu = wrap ? wrap.querySelector(".nav-dd-menu") : null;
+        const caret = btn.querySelector(".nav-dd-caret");
+        const wasOpen = menu && !menu.classList.contains("hidden");
+        closeAllNavDropdowns();
+        if (menu && !wasOpen) {
+            menu.classList.remove("hidden");
+            if (caret) caret.textContent = "▲";
+        }
+    }
+    document.addEventListener("click", function (e) {
+        if (!e.target.closest(".nav-dd")) closeAllNavDropdowns();
+    });
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") closeAllNavDropdowns();
+    });
+    </script>
