@@ -63,7 +63,16 @@ Prereqs: OpenShift GitOps installed; a default StorageClass (e.g. `lvms-vg1`).
      -p '{"stringData":{"DB_HOST":"mariadb"}}'
    ```
 
-3. **Argo Application** (once):
+3. **Argo RBAC** (needed once before the first successful sync; also kept in
+   `manifests/argocd-rbac.yaml` for GitOps):
+
+   ```bash
+   oc adm policy add-role-to-user admin \
+     system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller \
+     -n subscriber-manager
+   ```
+
+4. **Argo Application** (once):
 
    ```bash
    oc apply -f gitops/application.yaml
@@ -72,20 +81,20 @@ Prereqs: OpenShift GitOps installed; a default StorageClass (e.g. `lvms-vg1`).
    Watch sync: Argo UI Route `openshift-gitops-server-openshift-gitops.apps.<cluster>`,
    or `oc get application subscriber-manager -n openshift-gitops`.
 
-4. **First image build** (ConfigChange may already have started one):
+5. **First image build** (ConfigChange may already have started one):
 
    ```bash
    oc start-build subscriber-manager -n subscriber-manager --follow
    ```
 
-5. **GitHub webhook** (optional, for push-triggered builds):
+6. **GitHub webhook** (optional, for push-triggered builds):
 
    ```bash
    oc describe bc/subscriber-manager -n subscriber-manager
    # Copy the GitHub webhook URL + use WebHookSecretKey from the secret above
    ```
 
-6. Verify:
+7. Verify:
 
    ```bash
    oc get pods,pvc,route -n subscriber-manager

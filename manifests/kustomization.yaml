@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: subscriber-manager
 resources:
   - namespace.yaml
+  - argocd-rbac.yaml
   - buildconfig.yaml
   - mariadb.yaml
   - app.yaml
