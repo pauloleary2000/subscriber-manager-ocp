@@ -162,6 +162,29 @@ Sign in to XUI Sync once (or import `app_settings`).
 - `TELEGRAM_ENABLED` — default `false`
 - `MYSQL_*` — must match `DB_USER` / `DB_PASSWORD` / `DB_NAME`
 
+## First deploy on sno-lab-1 — what failed, what fixed it
+
+The initial GitOps apply did **not** come up cleanly. This is the path from that
+failure to a working app (OCP **4.21**, LVMS `lvms-vg1`, OpenShift GitOps 1.23).
+
+| Step | Symptom | Cause | Fix |
+|---|---|---|---|
+| 1 | Argo Application stuck **OutOfSync** / Progressing; only ConfigMaps/PVCs appeared | `openshift-gitops-argocd-application-controller` lacked create on Deployments, Services, Routes, BuildConfigs, ImageStreams | Grant admin in the app namespace (`oc adm policy add-role-to-user admin system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller -n subscriber-manager`). Kept in `manifests/argocd-rbac.yaml`. Terminate the stuck sync and re-sync after the RoleBinding exists. |
+| 2 | Build `InvalidOutputReference`: *“integrated container image registry is not configured”* | Image Registry operator `managementState: Removed` (common on SNO installs) | Set registry to **Managed** with PVC storage. |
+| 3 | Registry pods Pending; PVC provision failed `unsupported access mode: MULTI_NODE_MULTI_WRITER` | Operator defaulted to RWX; **LVMS only offers RWO** | `replicas: 1`, `rolloutStrategy: Recreate`, and an explicit **RWO** PVC `image-registry-storage` (100Gi on `lvms-vg1`). Delete the failed RWX claim first if needed. |
+| 4 | App Deployment **ImagePullBackOff** until the first successful build | No `:latest` image in the ImageStream yet | After registry is Available, `oc start-build subscriber-manager -n subscriber-manager --follow` (or wait for ConfigChange/webhook). ImageStream trigger rolls the Deployment. |
+| 5 | Argo stayed **OutOfSync** after a healthy roll | OpenShift ImageStream trigger rewrites the Deployment container image to a digest | `ignoreDifferences` on Deployment image (+ annotations) in `gitops/application.yaml`, with `RespectIgnoreDifferences=true`. |
+| 6 | Browser could not open the Route from the Mac | Apps DNS not resolving locally | dnsmasq `address=/.apps.…/` on `.117`, or `/etc/hosts` entries for each hostname (hosts files have no wildcards). |
+| 7 | (Prereq, done before app sync) PVCs would hang without a default SC | No default StorageClass initially | Annotate `lvms-vg1` as default; app PVCs omit `storageClassName`. |
+
+Also required (and now in bootstrap docs): app Secret from Podman `.env` with
+`DB_HOST=mariadb`, plus `subscriber-manager-github-webhook` for the GitHub
+BuildConfig trigger.
+
+**Working end state:** Application `Synced` / `Healthy`; MariaDB + web pods
+Running; `GET /healthz` → `{"status":"ok","db":"up"}`; login on the https Route;
+Restore DB / XUI Sync as follow-ups on an empty MariaDB.
+
 ## Health probes
 
 `GET /healthz` (no auth) → `{"status":"ok","db":"up"}` or `503` if DB is down.
