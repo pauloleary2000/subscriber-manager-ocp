@@ -17,6 +17,9 @@ metadata:
   namespace: subscriber-manager
   labels:
     app: subscriber-manager
+  annotations:
+    image.openshift.io/triggers: |
+      [{"from":{"kind":"ImageStreamTag","name":"subscriber-manager:latest","namespace":"subscriber-manager"},"fieldPath":"spec.template.spec.containers[?(@.name==\"web\")].image","pause":"false"}]
 spec:
   replicas: 1
   strategy:

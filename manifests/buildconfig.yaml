@@ -11,8 +11,10 @@ metadata:
   namespace: subscriber-manager
 spec:
   source:
-    type: Binary
-    binary: {}
+    type: Git
+    git:
+      uri: https://github.com/pauloleary2000/subscriber-manager-ocp.git
+      ref: main
   strategy:
     type: Docker
     dockerStrategy:
@@ -21,3 +23,10 @@ spec:
     to:
       kind: ImageStreamTag
       name: subscriber-manager:latest
+  triggers:
+    - type: ConfigChange
+    - type: GitHub
+      github:
+        secretReference:
+          name: subscriber-manager-github-webhook
+  runPolicy: Serial

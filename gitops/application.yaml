@@ -1,0 +1,32 @@
+# Bootstrap once after OpenShift GitOps is installed:
+#   oc apply -f gitops/application.yaml
+# Argo then syncs manifests/ from this repository.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: subscriber-manager
+  namespace: openshift-gitops
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/pauloleary2000/subscriber-manager-ocp.git
+    targetRevision: main
+    path: manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: subscriber-manager
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
