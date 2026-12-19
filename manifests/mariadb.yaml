@@ -79,6 +79,8 @@ kind: PersistentVolumeClaim
 metadata:
   name: mariadb-data
   namespace: subscriber-manager
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes:
     - ReadWriteOnce

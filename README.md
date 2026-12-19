@@ -187,7 +187,13 @@ Restore DB / XUI Sync as follow-ups on an empty MariaDB.
 
 ## Health probes
 
-`GET /healthz` (no auth) → `{"status":"ok","db":"up"}` or `503` if DB is down.
+- `GET /livez` (no auth) → `{"status":"ok"}` — **liveness** (no DB)
+- `GET /healthz` (no auth) → `{"status":"ok","db":"up"}` or `503` — **readiness**
+
+Gunicorn runs **1 worker / 8 threads**. `SECRET_KEY` must be set in the app Secret
+(sessions break across workers if the key is random per process). The Route sets
+`haproxy.router.openshift.io/timeout: 120s`. PVCs are annotated
+`Prune=false,Delete=false` so Argo cannot wipe data on Application delete.
 
 ## CRC MicroShift
 

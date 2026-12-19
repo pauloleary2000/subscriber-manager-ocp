@@ -3,6 +3,8 @@ kind: PersistentVolumeClaim
 metadata:
   name: tg-session-data
   namespace: subscriber-manager
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes:
     - ReadWriteOnce
@@ -47,6 +49,9 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+          env:
+            - name: SESSION_COOKIE_SECURE
+              value: "true"
           envFrom:
             - secretRef:
                 name: subscriber-manager-secrets
@@ -55,7 +60,7 @@ spec:
               mountPath: /app/tg_session
           livenessProbe:
             httpGet:
-              path: /healthz
+              path: /livez
               port: 5000
             initialDelaySeconds: 15
             periodSeconds: 20
@@ -97,6 +102,8 @@ kind: Route
 metadata:
   name: subscriber-manager
   namespace: subscriber-manager
+  annotations:
+    haproxy.router.openshift.io/timeout: 120s
 spec:
   to:
     kind: Service

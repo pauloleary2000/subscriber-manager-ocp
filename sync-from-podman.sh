@@ -48,14 +48,21 @@ else:
     print("/healthz already present in app.py")
 
 old = 'if request.endpoint in ("login", "static"):'
-new = 'if request.endpoint in ("login", "static", "healthz"):'
+new = 'if request.endpoint in ("login", "static", "healthz", "livez"):'
 if old in code:
     code = code.replace(old, new, 1)
-    print("Exempted healthz from require_login")
+    print("Exempted healthz/livez from require_login")
+elif '"livez"' in code.split("def require_login", 1)[-1].split("def ", 1)[0]:
+    print("healthz/livez already exempt in require_login")
 elif '"healthz"' in code.split("def require_login", 1)[-1].split("def ", 1)[0]:
-    print("healthz already exempt in require_login")
+    code = code.replace(
+        'if request.endpoint in ("login", "static", "healthz"):',
+        'if request.endpoint in ("login", "static", "healthz", "livez"):',
+        1,
+    )
+    print("Exempted livez from require_login")
 else:
-    raise SystemExit("Could not patch require_login for healthz exemption")
+    raise SystemExit("Could not patch require_login for healthz/livez exemption")
 
 with open("app.py", "w") as f:
     f.write(code)
