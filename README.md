@@ -32,8 +32,9 @@ ensures `/healthz` for probes, and refreshes the MariaDB init ConfigMap in
 
 | Path | Purpose |
 |---|---|
-| `gitops/application.yaml` | Argo CD Application (bootstrap once) |
-| `manifests/` | Namespace, BuildConfig/ImageStream, MariaDB, app Deployment/Service/Route |
+| `gitops/application.yaml` | Argo CD Application (bootstrap once; ignores ImageStream digest drift) |
+| `manifests/` | Namespace, Argo RBAC, BuildConfig/ImageStream, MariaDB, app Deployment/Service/Route |
+| `manifests/argocd-rbac.yaml` | RoleBinding for OpenShift GitOps application-controller |
 | `manifests/secret.example.yaml` | Example Secret keys (real secret is **not** in git) |
 | `Dockerfile` | python:3.11-slim + gunicorn, arbitrary-UID friendly |
 | `sync-from-podman.sh` | Copy app code from the Podman repo |
@@ -124,12 +125,33 @@ Prereqs:
 
    ```bash
    oc get pods,pvc,route -n subscriber-manager
+   oc get application subscriber-manager -n openshift-gitops   # Synced / Healthy
    ```
 
-   Route: `https://subscriber-manager.apps.<cluster-apps-domain>`
+   Route host follows the OpenShift default pattern
+   `subscriber-manager-subscriber-manager.apps.<cluster-apps-domain>`
+   (namespace + name). Example on sno-lab-1:
+
+   `https://subscriber-manager-subscriber-manager.apps.sno-lab-1.olearys.local`
+
+### DNS / hosts
+
+Point clients at the SNO node IP for API + apps (dnsmasq wildcard is best):
+
+```conf
+address=/api.sno-lab-1.olearys.local/192.168.1.185
+address=/api-int.sno-lab-1.olearys.local/192.168.1.185
+address=/.apps.sno-lab-1.olearys.local/192.168.1.185
+```
+
+`/etc/hosts` has no wildcards — list each hostname (console, oauth, gitops,
+subscriber-manager Route, …) if you are not using the `.117` dnsmasq server.
+
+### After first deploy
 
 Fresh MariaDB only creates empty tables from `init.sql`. Restore via
-**System → Restore DB** on the **https://** Route, or `oc exec` + `mysql`.
+**System → Restore DB** on the **https://** Route (prefer https; if Submit sends
+you to login, sign in again and retry), or `oc exec` + `mysql`.
 Sign in to XUI Sync once (or import `app_settings`).
 
 ### Important Secret keys
