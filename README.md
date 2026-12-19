@@ -40,7 +40,33 @@ ensures `/healthz` for probes, and refreshes the MariaDB init ConfigMap in
 
 ## Cluster bootstrap (sno-lab-1 / full OCP)
 
-Prereqs: OpenShift GitOps installed; a default StorageClass (e.g. `lvms-vg1`).
+Prereqs:
+- OpenShift GitOps installed
+- Default StorageClass (e.g. `lvms-vg1`)
+- **Internal image registry Managed** (required for Git BuildConfig → ImageStream). On SNO with LVMS (RWO only):
+
+  ```bash
+  oc patch configs.imageregistry.operator.openshift.io/cluster --type=merge -p '{
+    "spec": {
+      "managementState": "Managed",
+      "replicas": 1,
+      "rolloutStrategy": "Recreate",
+      "storage": { "pvc": { "claim": "image-registry-storage" } }
+    }
+  }'
+  # Create an RWO claim if the operator requested RWX (LVMS cannot satisfy RWX):
+  oc apply -f - <<'EOF'
+  apiVersion: v1
+  kind: PersistentVolumeClaim
+  metadata:
+    name: image-registry-storage
+    namespace: openshift-image-registry
+  spec:
+    accessModes: ["ReadWriteOnce"]
+    resources: { requests: { storage: 100Gi } }
+    storageClassName: lvms-vg1
+  EOF
+  ```
 
 1. **Webhook secret** (for GitHub BuildConfig trigger):
 
